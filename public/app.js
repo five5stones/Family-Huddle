@@ -1,6 +1,10 @@
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
 const planner = location.pathname === '/holidays';
+const mobileLayout = matchMedia('(max-width: 760px)');
+const mobile = () => mobileLayout.matches && !kiosk;
+const addButton = $('#new');
+const addLabel = planner ? 'New holiday' : 'New entry';
 const colors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
 const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -20,7 +24,8 @@ if (planner) {
   link.classList.add('active');
   link.setAttribute('aria-current', 'page');
   $('.topbar-title > span:last-child').textContent = 'Holiday planner';
-  $('#new').innerHTML = '<span aria-hidden="true">+</span> New holiday';
+  $('.mobile-nav [aria-current]').removeAttribute('aria-current');
+  $('.mobile-nav [href="/holidays"]').setAttribute('aria-current', 'page');
   $('#prev').setAttribute('aria-label', 'Previous year');
   $('#next').setAttribute('aria-label', 'Next year');
   $('#today').textContent = 'This year';
@@ -130,7 +135,8 @@ function renderCalendar(items) {
   for (let row = 0; row < rowCount; row++) {
     const days = Array.from({ length: 7 }, (_, column) => offset(beginning, row * 7 + column));
     const lanes = holidayLanes(days, items.filter(item => item.kind === 'holiday'));
-    const backgrounds = days.map(day => '<div class="day-background' + (monthOf(day) !== month ? ' outside' : '') + (day === selected ? ' selected' : '') + '" aria-hidden="true"></div>').join('');
+    const backgrounds = days.map(day => '<div class="day-background' + (monthOf(day) !== month ? ' outside' : '') + (day === selected ? ' selected' : '') + '" aria-hidden="true"' +
+      (mobile() ? ' data-day="' + day + '"' : '') + '></div>').join('');
     const dates = days.map((day, index) => {
       const full = formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' });
       const tag = kiosk ? 'span' : 'button';
@@ -144,12 +150,12 @@ function renderCalendar(items) {
     })).join('');
     const dayItems = days.map((day, column) => {
       const current = items.filter(item => item.kind !== 'holiday' && item.date === day);
-      const shown = current.slice(0, 3);
+      const shown = current.slice(0, mobile() ? 4 : 3);
       const more = current.length - shown.length;
       return '<div class="day-items" style="grid-row:' + (lanes.length + 2) + ';grid-column:' + (column + 1) + '">' + shown.map(item => eventChip(item, day)).join('') +
         (more ? (kiosk ? '<span class="more">+' + more + ' more</span>' : '<button class="more" data-day="' + day + '">+' + more + ' more</button>') : '') + '</div>';
     }).join('');
-    weeks.push('<div class="week"><div class="week-backgrounds">' + backgrounds + '</div><div class="week-content">' + dates + strips + dayItems + '</div></div>');
+    weeks.push('<div class="week" data-week-start="' + days[0] + '"><div class="week-backgrounds">' + backgrounds + '</div><div class="week-content">' + dates + strips + dayItems + '</div></div>');
   }
   const focusDay = document.activeElement?.classList.contains('day-number') ? document.activeElement.dataset.day : undefined;
   $('#calendar').innerHTML = '<div class="weekdays">' + weekdays.map(day => '<span>' + day + '</span>').join('') + '</div>' + weeks.join('');
@@ -160,8 +166,9 @@ function renderAgenda(items) {
   const dayItems = items.filter(item => item.date <= selected && item.endDate >= selected)
     .sort((a, b) => ['holiday', 'event', 'reminder'].indexOf(a.kind) - ['holiday', 'event', 'reminder'].indexOf(b.kind));
   const options = { day: 'numeric', month: 'long' };
-  $('#agenda').innerHTML = '<div class="agenda-header"><p class="eyebrow">' + (selected === calendar.today ? 'Today' : html(formatDate(selected, { weekday: 'long' }))) +
-    '</p><h2>' + html(formatDate(selected, options)) + '</h2></div><div class="agenda-body">' +
+  $('#agenda').innerHTML = '<div class="agenda-header"><div><p class="eyebrow">' + (selected === calendar.today ? 'Today' : html(formatDate(selected, { weekday: 'long' }))) +
+    '</p><h2 id="agenda-title">' + html(formatDate(selected, options)) + '</h2></div>' +
+    '<button type="button" class="icon-button agenda-dismiss" data-close aria-label="Close day agenda">×</button></div><div class="agenda-body">' +
     (dayItems.length ? dayItems.map(item => {
       const dateRange = formatDate(item.date, options) + (item.endDate === item.date ? '' : ' – ' + formatDate(item.endDate, options));
       const subtitle = item.kind === 'event' ? item.time + ' – ' + item.endTime : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
@@ -478,18 +485,73 @@ yearGrid.addEventListener('click', event => {
   if (holiday) openEntry(calendar.entries.find(item => item.id === holiday.dataset.holiday));
 });
 
+function applyLayout() {
+  const compact = mobile();
+  if (!compact) {
+    for (const selector of ['#day-dialog', '#filter-dialog', '#menu-dialog']) {
+      if ($(selector).open) $(selector).close();
+    }
+  }
+  (compact ? $('#day-dialog') : $('.calendar-layout')).append($('#agenda'));
+  if (compact) $('#filter-dialog').append($('#family-filters'));
+  else $('.sidebar').insertBefore($('#family-filters'), $('.sidebar-bottom'));
+  (compact ? $('#mobile-add') : $('.topbar-actions')).append(addButton);
+  addButton.innerHTML = '<span aria-hidden="true">+</span><span class="add-label">' + (compact ? 'Add' : addLabel) + '</span>';
+  addButton.setAttribute('aria-label', addLabel);
+  if (calendar) render();
+}
+
+function openDay(button, event) {
+  selected = button.dataset.day;
+  if (event.detail && button.classList.contains('holiday-strip')) {
+    const week = button.closest('[data-week-start]');
+    const bounds = week.getBoundingClientRect();
+    const column = Math.min(6, Math.max(0, Math.floor((event.clientX - bounds.left) / (bounds.width / 7))));
+    selected = offset(week.dataset.weekStart, column);
+  }
+  if (monthOf(selected) !== month) month = monthOf(selected);
+  render();
+  $('#day-dialog').showModal();
+  $('.agenda-dismiss').focus({ preventScroll: true });
+}
+
+applyLayout();
+mobileLayout.addEventListener('change', applyLayout);
+$('#show-family').onclick = () => $('#filter-dialog').showModal();
+$('#show-menu').onclick = () => $('#menu-dialog').showModal();
+$('#mobile-share').onclick = () => {
+  $('#menu-dialog').close();
+  $('#share').click();
+};
+$('#mobile-sign-out').onclick = () => $('#sign-out').click();
+$('#day-dialog').addEventListener('close', () => {
+  if (!mobile()) return;
+  $('#calendar').querySelector('.day-number[data-day="' + selected + '"]')?.focus({ preventScroll: true });
+});
+document.querySelectorAll('.mobile-sheet').forEach(sheet => {
+  sheet.addEventListener('click', event => {
+    if (event.target !== sheet) return;
+    const box = sheet.getBoundingClientRect();
+    if (event.clientY < box.top || event.clientX < box.left || event.clientX > box.right) sheet.close();
+  });
+});
+
 $('#prev').onclick = () => changeMonth(-1);
 $('#next').onclick = () => changeMonth(1);
 $('#today').onclick = () => { selected = calendar.today; month = monthOf(selected); render(); };
 $('#new').onclick = () => openEntry();
 $('#members').onclick = event => {
   const button = event.target.closest('[data-filter]');
-  if (button) { filter = button.dataset.filter; render(); }
+  if (!button) return;
+  filter = button.dataset.filter;
+  render();
+  if (mobile()) $('#filter-dialog').close();
 };
 $('#calendar').onclick = event => {
   if (kiosk) return;
   const button = event.target.closest('[data-day]');
   if (!button) return;
+  if (mobile()) { openDay(button, event); return; }
   selected = button.dataset.day;
   if (button.dataset.entry) {
     renderAgenda(filteredEntries());
@@ -514,7 +576,11 @@ $('#agenda').onchange = async event => {
     await refresh();
   } catch (error) { event.target.checked = item.completed; event.target.disabled = false; toast(error.message); }
 };
-$('#edit-family').onclick = () => { renderFamily(); $('#family-dialog').showModal(); };
+$('#edit-family').onclick = () => {
+  if ($('#filter-dialog').open) $('#filter-dialog').close();
+  renderFamily();
+  $('#family-dialog').showModal();
+};
 $('#share').onclick = async () => {
   try { accessKeys = await api('/api/access'); renderAccess(); $('#access-dialog').showModal(); }
   catch (error) { toast(error.message); }
@@ -537,6 +603,7 @@ async function start() {
   $('#login').hidden = session.signedIn;
   $('#app').hidden = !session.signedIn;
   $('#sign-out').hidden = session.demo || kiosk;
+  $('#mobile-sign-out').hidden = session.demo || kiosk;
   if (session.signedIn) await refresh();
 }
 

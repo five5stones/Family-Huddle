@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f8f7f3">
   <title>Family Huddle</title>
   <link rel="stylesheet" href="/style.css">
@@ -27,7 +27,7 @@
         <a href="/kiosk" class="nav-item"><span class="nav-icon screen-icon" aria-hidden="true"></span> Kiosk mode</a>
         <button id="share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span> Calendar access</button>
       </nav>
-      <section class="family-sidebar" aria-labelledby="family-heading">
+      <section id="family-filters" class="family-sidebar" aria-labelledby="family-heading">
         <div class="section-heading"><h2 id="family-heading">Family members</h2><button id="edit-family" class="icon-button family-edit" aria-label="Manage family members" title="Manage family members">+</button></div>
         <div id="members" class="member-list"></div>
       </section>
@@ -70,7 +70,27 @@
         </div>
       </div>
     </main>
+    <nav class="mobile-nav" aria-label="Mobile calendar views">
+      <a href="/" aria-current="page"><span class="nav-icon calendar-icon" aria-hidden="true"></span>Calendar</a>
+      <a href="/holidays"><span class="nav-icon" aria-hidden="true">⚑</span>Holidays</a>
+      <div id="mobile-add"></div>
+      <button id="show-family"><span class="nav-icon family-icon" aria-hidden="true"></span>Family</button>
+      <button id="show-menu"><span class="nav-icon more-icon" aria-hidden="true">···</span>More</button>
+    </nav>
   </div>
+  <dialog id="day-dialog" class="mobile-sheet" aria-labelledby="agenda-title"></dialog>
+  <dialog id="filter-dialog" class="mobile-sheet" aria-labelledby="filters-title">
+    <div class="dialog-head"><h2 id="filters-title">Family</h2><button type="button" data-close class="icon-button close" aria-label="Close family filters">×</button></div>
+  </dialog>
+  <dialog id="menu-dialog" class="mobile-sheet" aria-labelledby="menu-title">
+    <div class="dialog-head"><h2 id="menu-title">More</h2><button type="button" data-close class="icon-button close" aria-label="Close menu">×</button></div>
+    <div class="mobile-menu-links">
+      <a class="nav-item" href="/kiosk"><span class="nav-icon screen-icon" aria-hidden="true"></span>Kiosk mode</a>
+      <button id="mobile-share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span>Calendar access</button>
+      <a class="nav-item" href="/calendar.ics"><span class="nav-icon" aria-hidden="true">↓</span>Export calendar</a>
+      <button id="mobile-sign-out" class="nav-item" hidden>Sign out</button>
+    </div>
+  </dialog>
   <dialog id="entry-dialog"></dialog>
   <dialog id="family-dialog"></dialog>
   <dialog id="access-dialog"></dialog>
