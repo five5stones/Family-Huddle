@@ -16,14 +16,21 @@ For a private household, run the app behind HTTPS with these environment variabl
 
 | Variable | Value |
 | --- | --- |
-| `HUDDLE_PASSWORD` | Shared household password with at least 12 characters |
+| `HUDDLE_PASSWORD` | Password for the household owner, at least 12 characters |
+| `HUDDLE_OWNER_USERNAME` | Household owner username (default `owner`) |
 | `HUDDLE_TIMEZONE` | IANA time zone, such as `Europe/London` (default) |
 | `HUDDLE_DATA_DIR` | Persistent directory for SQLite (default `data/household`) |
 | `PORT` | HTTP listen port (default `3000`) |
 | `HOST` | Listen address (default `0.0.0.0`) |
 | `HUDDLE_SECURE_COOKIE` | Defaults to `1`. Use `0` only for trusted local HTTP testing. |
 
-Start the password-protected app with `npm start`. The SQLite database holds the entries, family members and hashed access tokens. Use a persistent volume and a SQLite-aware backup. Preserve the original database when upgrading.
+Start the password-protected app with `npm start` and sign in as `owner`, or use your configured owner username. The SQLite database holds the entries, family profiles, account and two-factor setup data, and hashed access tokens. Use a private persistent volume and a protected, SQLite-aware backup. Preserve the original database when upgrading. Older shared-password sessions expire when you switch to individual logins.
+
+## Family accounts
+
+The owner can add a family member, open their profile, and choose **Manage login** to create a username and password. Members sign in to the shared calendar and can add and edit entries. The owner manages family profiles and login credentials, and can issue or revoke private feed and API keys. Resetting a member password signs them out on other devices and keeps their two-factor setup. Removing a member login signs them out and clears their two-factor setup while keeping their profile and calendar entries.
+
+Each signed-in user can enable time-based two-factor authentication in **Account security**. On mobile, find it under **More**. Add the setup key to an authenticator app, then enter its six-digit code. Save the one-time recovery codes in a password manager. Use a recovery code if you cannot access your authenticator. Enable or disable two-factor authentication from your own account. The demo opens with sample data, and individual logins and two-factor setup are available on a password-protected installation.
 
 ## Calendar views
 

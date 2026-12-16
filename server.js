@@ -1,14 +1,18 @@
 import { createServer } from 'node:http';
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { addDays, dateKey, toICalendar, validDate } from './calendar.js';
+import { acceptedStep, newSecret } from './two-factor.js';
 
 const demo = process.argv.includes('--demo');
 const password = process.env.HUDDLE_PASSWORD;
-if (!demo && (!password || password.length < 12)) {
-  throw new Error('Set HUDDLE_PASSWORD to at least 12 characters, or run npm run dev for a demo.');
+const ownerUsername = process.env.HUDDLE_OWNER_USERNAME?.trim().toLowerCase() || 'owner';
+const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+if (!usernamePattern.test(ownerUsername)) throw new Error('HUDDLE_OWNER_USERNAME must contain 3–32 letters, numbers, dots, underscores or hyphens.');
+if (!demo && (!password || password.length < 12 || password.length > 256)) {
+  throw new Error('Set HUDDLE_PASSWORD to 12–256 characters, or run npm run dev for a demo.');
 }
 const timezone = process.env.HUDDLE_TIMEZONE || 'Europe/London';
 new Intl.DateTimeFormat('en', { timeZone: timezone });
@@ -20,6 +24,7 @@ const db = new DatabaseSync(resolve(directory, 'huddle.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA busy_timeout = 5000;
+  PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -27,11 +32,24 @@ db.exec(`
     id TEXT PRIMARY KEY, type TEXT NOT NULL, label TEXT NOT NULL,
     member TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS member_accounts (
+    member_id TEXT PRIMARY KEY REFERENCES members(id),
+    username TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, password_hash TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_digest TEXT PRIMARY KEY, member_id TEXT REFERENCES member_accounts(member_id) ON DELETE CASCADE,
+    owner_key TEXT, expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS two_factor (
+    subject TEXT PRIMARY KEY, secret TEXT NOT NULL, last_step INTEGER NOT NULL, recovery TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS two_factor_setup (
+    token_digest TEXT PRIMARY KEY REFERENCES sessions(token_digest) ON DELETE CASCADE,
+    secret TEXT NOT NULL, expires_at INTEGER NOT NULL
+  );
 `);
 const setting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const setOnce = db.prepare('INSERT OR IGNORE INTO settings VALUES (?, ?)');
-setOnce.run('secret', randomBytes(32).toString('hex'));
-const secret = setting.get('secret').value;
 const selectEntries = db.prepare('SELECT payload FROM entries');
 const selectMembers = db.prepare('SELECT * FROM members ORDER BY rowid');
 const putEntry = db.prepare('INSERT INTO entries VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload');
@@ -44,6 +62,31 @@ const allColors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e
 const today = () => dateKey(new Date());
 const now = () => new Date().toISOString();
 const digest = value => createHash('sha256').update(value).digest('hex');
+setOnce.run('owner_password_salt', randomBytes(16).toString('hex'));
+const ownerSalt = setting.get('owner_password_salt').value;
+const hashPassword = (value, salt) => scryptSync(value, salt, 64).toString('hex');
+const ownerHash = demo ? '' : hashPassword(password, ownerSalt);
+const ownerKey = digest(ownerUsername + ':' + ownerHash);
+const owner = { username: ownerUsername, role: 'owner', memberId: null };
+const sessionSeconds = 30 * 24 * 60 * 60;
+const flags = '; Path=/; HttpOnly; SameSite=Strict' + (secureCookie ? '; Secure' : '');
+const lookupSession = db.prepare(`
+  SELECT sessions.member_id, sessions.owner_key, member_accounts.username
+  FROM sessions LEFT JOIN member_accounts USING (member_id)
+  WHERE token_digest = ? AND expires_at > ?
+`);
+const deleteSession = db.prepare('DELETE FROM sessions WHERE token_digest = ?');
+const deleteMemberSessions = db.prepare('DELETE FROM sessions WHERE member_id = ?');
+const lookupAccount = db.prepare('SELECT * FROM member_accounts WHERE username = ?');
+const lookupFactor = db.prepare('SELECT * FROM two_factor WHERE subject = ?');
+const updateStep = db.prepare('UPDATE two_factor SET last_step = ? WHERE subject = ? AND last_step < ?');
+const updateRecovery = db.prepare('UPDATE two_factor SET recovery = ? WHERE subject = ? AND recovery = ?');
+const removeFactor = db.prepare('DELETE FROM two_factor WHERE subject = ?');
+const accountForMember = db.prepare('SELECT username FROM member_accounts WHERE member_id = ?');
+const saveAccount = db.prepare(`
+  INSERT INTO member_accounts VALUES (?, ?, ?, ?)
+  ON CONFLICT(member_id) DO UPDATE SET username = excluded.username, salt = excluded.salt, password_hash = excluded.password_hash
+`);
 
 db.exec('BEGIN IMMEDIATE');
 try {
@@ -77,6 +120,9 @@ try {
     }
     setOnce.run('initialized', '1');
   }
+  const mode = selectMembers.all().some(member => member.id === 'parent1') ? 'demo' : 'household';
+  if (demo !== (mode === 'demo')) throw new Error('Use separate storage directories for demo and household data.');
+  if (lookupAccount.get(ownerUsername)) throw new Error('The owner username conflicts with an existing member login.');
   db.exec('COMMIT');
 } catch (error) {
   db.exec('ROLLBACK');
@@ -118,24 +164,129 @@ function validateEntry(body, id) {
   return { id, kind, title, date, endDate, time, endTime, people: people.includes('family') ? ['family'] : [...new Set(people)], notes, completed: kind === 'reminder' && body.completed === true, updatedAt: now() };
 }
 
-function equal(left, right) {
-  return timingSafeEqual(Buffer.from(digest(left)), Buffer.from(digest(right)));
+function sessionToken(request) {
+  const cookie = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith('huddle='));
+  const token = cookie?.slice(7);
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-function signature(expiry) {
-  return createHmac('sha256', secret).update(expiry + ':' + digest(password || '')).digest('hex');
+function currentUser(request) {
+  if (demo) return owner;
+  const token = sessionToken(request);
+  const session = token && lookupSession.get(digest(token), Date.now());
+  if (!session) return null;
+  if (session.member_id) return { username: session.username, role: 'member', memberId: session.member_id };
+  return session.owner_key === ownerKey ? owner : null;
 }
 
-function signedIn(request) {
-  if (demo) return true;
-  const cookie = request.headers.cookie?.split('; ').find(value => value.startsWith('huddle='));
-  const [expiry, mac] = cookie?.slice(7).split('.') || [];
-  return !!(expiry && mac && Number(expiry) > Date.now() && equal(signature(expiry), mac));
+function checkPassword(username, attempt) {
+  if (typeof attempt !== 'string' || !attempt || attempt.length > 256) return null;
+  const account = username === ownerUsername ? null : lookupAccount.get(username);
+  const expected = account?.password_hash || ownerHash;
+  const actual = hashPassword(attempt, account?.salt || ownerSalt);
+  if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(actual, 'hex'))) return null;
+  if (account) return { username, role: 'member', memberId: account.member_id };
+  return username === ownerUsername ? owner : null;
+}
+
+function enforceAttemptLimit() {
+  while (loginAttempts.length && loginAttempts[0] < Date.now() - 60_000) loginAttempts.shift();
+  if (loginAttempts.length >= maxLoginAttempts) throw new RequestError(429, 'Try again in a minute.');
+}
+
+function rejectAttempt(message) {
+  loginAttempts.push(Date.now());
+  throw new RequestError(401, message);
+}
+
+function verifySecondFactor(factor, input) {
+  if (typeof input !== 'string' || input.length > 32) return false;
+  const code = input.trim().toUpperCase();
+  const step = acceptedStep(factor.secret, code, factor.last_step);
+  if (step !== null) return Boolean(updateStep.run(step, factor.subject, step).changes);
+  const recovery = JSON.parse(factor.recovery);
+  const hashed = digest(code.replaceAll('-', ''));
+  if (!recovery.includes(hashed)) return false;
+  return Boolean(updateRecovery.run(JSON.stringify(recovery.filter(value => value !== hashed)), factor.subject, factor.recovery).changes);
+}
+
+function issueSession(response, user, previousToken) {
+  if (previousToken) deleteSession.run(digest(previousToken));
+  const token = randomBytes(32).toString('hex');
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(digest(token), user.memberId,
+    user.memberId ? null : ownerKey, Date.now() + sessionSeconds * 1000);
+  return respond(response, {}, 200, undefined, { 'Set-Cookie': 'huddle=' + token + '; Max-Age=' + sessionSeconds + flags });
+}
+
+function invalidateOtherSessions(user, keep) {
+  db.prepare('DELETE FROM sessions WHERE member_id IS ? AND token_digest <> ?').run(user.memberId, keep);
+}
+
+async function twoFactorSettings(request, response, path, method, user) {
+  if (demo) throw new RequestError(403, 'Two-factor authentication is available on a password-protected installation.');
+  const subject = user.memberId || 'owner';
+  const factor = lookupFactor.get(subject);
+  const sessionDigest = digest(sessionToken(request));
+  if (path === '/session/two-factor' && method === 'GET') return respond(response, { enabled: Boolean(factor) });
+  if (path === '/session/two-factor/setup' && method === 'POST') {
+    if (factor) throw new RequestError(409, 'Two-factor authentication is already on.');
+    const { password: attempt } = await jsonBody(request);
+    enforceAttemptLimit();
+    if (!checkPassword(user.username, attempt)) rejectAttempt('Incorrect password.');
+    const secret = newSecret();
+    db.prepare('INSERT OR REPLACE INTO two_factor_setup VALUES (?, ?, ?)').run(sessionDigest, secret, Date.now() + 10 * 60_000);
+    return respond(response, { secret, uri: 'otpauth://totp/Family%20Huddle:' + encodeURIComponent(user.username) + '?secret=' + secret + '&issuer=Family%20Huddle' });
+  }
+  if (path === '/session/two-factor/enable' && method === 'POST') {
+    const { code } = await jsonBody(request);
+    enforceAttemptLimit();
+    const setup = db.prepare('SELECT secret FROM two_factor_setup WHERE token_digest = ? AND expires_at > ?').get(sessionDigest, Date.now());
+    if (!setup) throw new RequestError(400, 'Setup expired. Start again.');
+    const step = acceptedStep(setup.secret, typeof code === 'string' ? code.trim() : code);
+    if (step === null) rejectAttempt('Incorrect authenticator code.');
+    const codes = Array.from({ length: 8 }, () => {
+      const code = randomBytes(8).toString('hex').toUpperCase();
+      return code.match(/.{4}/g).join('-');
+    });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (lookupFactor.get(subject)) throw new RequestError(409, 'Two-factor authentication is already on.');
+      db.prepare('INSERT INTO two_factor VALUES (?, ?, ?, ?)').run(subject, setup.secret, step, JSON.stringify(codes.map(code => digest(code.replaceAll('-', '')))));
+      db.prepare('DELETE FROM two_factor_setup WHERE token_digest = ?').run(sessionDigest);
+      invalidateOtherSessions(user, sessionDigest);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return respond(response, { recoveryCodes: codes });
+  }
+  if (path === '/session/two-factor' && method === 'DELETE') {
+    const { password: attempt, code } = await jsonBody(request);
+    enforceAttemptLimit();
+    if (!checkPassword(user.username, attempt)) rejectAttempt('Incorrect password.');
+    if (!factor) throw new RequestError(409, 'Two-factor authentication is already off.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const latest = lookupFactor.get(subject);
+      if (!latest || !verifySecondFactor(latest, code)) rejectAttempt('Incorrect or already used code.');
+      removeFactor.run(subject);
+      invalidateOtherSessions(user, sessionDigest);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return respond(response, {});
+  }
+  throw new RequestError(404, 'Page not found.');
 }
 
 async function jsonBody(request) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new RequestError(415, 'Send JSON.');
   let body = '';
+  request.setEncoding('utf8');
   for await (const part of request) {
     body += part;
     if (body.length > 32_000) throw new RequestError(413, 'Request too large.');
@@ -187,20 +338,28 @@ async function handle(request, response) {
     return respond(response, method === 'HEAD' ? '' : body, 200, type);
   }
   if (path === '/session') {
-    if (method === 'GET') return respond(response, { signedIn: signedIn(request), demo });
-    const flags = '; Path=/; HttpOnly; SameSite=Strict' + (secureCookie ? '; Secure' : '');
-    if (method === 'DELETE') return respond(response, {}, 200, undefined, { 'Set-Cookie': 'huddle=; Max-Age=0' + flags });
+    if (method === 'GET') {
+      const user = currentUser(request);
+      return respond(response, { signedIn: Boolean(user), user, demo });
+    }
+    if (method === 'DELETE') {
+      const token = sessionToken(request);
+      if (token) deleteSession.run(digest(token));
+      return respond(response, {}, 200, undefined, { 'Set-Cookie': 'huddle=; Max-Age=0' + flags });
+    }
     if (method === 'POST') {
       if (demo) return respond(response, {});
       const attempt = await jsonBody(request);
-      while (loginAttempts.length && loginAttempts[0] < Date.now() - 60_000) loginAttempts.shift();
-      if (loginAttempts.length >= maxLoginAttempts) throw new RequestError(429, 'Try again in a minute.');
-      if (typeof attempt.password !== 'string' || !equal(attempt.password, password)) {
-        loginAttempts.push(Date.now());
-        throw new RequestError(401, 'Incorrect household password.');
+      enforceAttemptLimit();
+      const username = typeof attempt.username === 'string' ? attempt.username.trim().toLowerCase() : ownerUsername;
+      const user = checkPassword(username, attempt.password);
+      if (!user) rejectAttempt('Incorrect username or password.');
+      const factor = lookupFactor.get(user.memberId || 'owner');
+      if (factor) {
+        if (attempt.code === undefined) return respond(response, { requiresTwoFactor: true });
+        if (!verifySecondFactor(factor, attempt.code)) rejectAttempt('Incorrect or already used code.');
       }
-      const expiry = String(Date.now() + 30 * 86_400_000);
-      return respond(response, {}, 200, undefined, { 'Set-Cookie': 'huddle=' + expiry + '.' + signature(expiry) + '; Max-Age=2592000' + flags });
+      return issueSession(response, user, sessionToken(request));
     }
   }
 
@@ -217,7 +376,53 @@ async function handle(request, response) {
     return respond(response, { timezone, members: visibleMembers, entries: result });
   }
 
-  if (!signedIn(request)) throw new RequestError(401, 'Sign in to Family Huddle.');
+  const user = currentUser(request);
+  if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+  if (path.startsWith('/session/two-factor')) return twoFactorSettings(request, response, path, method, user);
+  const ownerRoute = path === '/api/members' || path.startsWith('/api/members/') ||
+    path === '/api/access' || path.startsWith('/api/access/');
+  if (ownerRoute && user.role !== 'owner') throw new RequestError(403, 'Only the household owner can make this change.');
+  const login = path.match(/^\/api\/members\/([a-f0-9-]{36})\/login$/);
+  if (login) {
+    if (demo) throw new RequestError(403, 'Individual logins are available on a password-protected installation.');
+    const id = login[1];
+    if (!members().some(member => member.id === id)) throw new RequestError(404, 'Member not found.');
+    if (method === 'GET') return respond(response, accountForMember.get(id) || null);
+    if (method === 'DELETE') {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('DELETE FROM member_accounts WHERE member_id = ?').run(id);
+        removeFactor.run(id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return respond(response, {});
+    }
+    if (method === 'PUT') {
+      const body = await jsonBody(request);
+      const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+      if (!usernamePattern.test(username)) throw new RequestError(400, 'Use 3–32 letters, numbers, dots, underscores or hyphens for the username.');
+      if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 256) {
+        throw new RequestError(400, 'Use a password of 12–256 characters.');
+      }
+      const salt = randomBytes(16).toString('hex');
+      const hash = hashPassword(body.password, salt);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = lookupAccount.get(username);
+        if (username === ownerUsername || (existing && existing.member_id !== id)) throw new RequestError(409, 'That username is already taken.');
+        saveAccount.run(id, username, salt, hash);
+        deleteMemberSessions.run(id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return respond(response, { username });
+    }
+  }
   if (path === '/api/calendar' && method === 'GET') {
     return respond(response, { timezone, today: today(), members: members(), entries: entries(), demo });
   }

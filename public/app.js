@@ -9,6 +9,7 @@ const colors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36'
 const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 let calendar;
+let session;
 let selected;
 let month;
 let filter = '';
@@ -330,7 +331,9 @@ function renderFamily(person) {
     '<div class="manage-members">' + calendar.members.map(item => '<button type="button" class="manage-member" data-member="' + item.id + '"><span class="avatar" style="--person:' + item.color + '">' + html(initials(item)) + '</span>' + html(item.name) + '<span>Edit</span></button>').join('') + '</div>' +
     (person || free ? '<form id="member-form"><h3>' + (person ? 'Edit member' : 'Add a member') + '</h3><label>Name<input name="name" required maxlength="28" value="' + html(person?.name) + '"></label>' +
       '<fieldset class="palette"><legend>Colour</legend><div>' + colors.map((color, index) => '<label><input type="radio" name="color" value="' + color + '" aria-label="' + ['Purple', 'Teal', 'Orange', 'Pink', 'Blue', 'Olive', 'Red', 'Slate'][index] + '"' + (color === (person?.color || free) ? ' checked' : '') + (used.has(color) ? ' disabled' : '') + '><span style="--person:' + color + '"></span></label>').join('') + '</div></fieldset><p class="error" role="alert"></p>' +
-      '<div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' : '<p>All available colours are in use.</p>');
+      '<div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' : '<p>All available colours are in use.</p>') +
+    (person && person.id !== 'family' ? '<div class="account-section"><button type="button" id="manage-login" class="secondary">Manage login</button></div>' : '');
+  $('#manage-login')?.addEventListener('click', () => openMemberLogin(person));
   dialog.querySelectorAll('[data-member]').forEach(button => button.addEventListener('click', () => renderFamily(member(button.dataset.member))));
   $('#cancel-member')?.addEventListener('click', () => renderFamily());
   $('#member-form')?.addEventListener('submit', async event => {
@@ -343,6 +346,99 @@ function renderFamily(person) {
       toast('Family members updated');
     });
   });
+}
+
+async function openMemberLogin(person) {
+  if (session.demo) {
+    toast('Individual logins are available on a password-protected installation.');
+    return;
+  }
+  const dialog = $('#member-login-dialog');
+  const endpoint = '/api/members/' + person.id + '/login';
+  try {
+    const account = await api(endpoint);
+    dialog.innerHTML = '<div class="dialog-head"><h2>Login for ' + html(person.name) + '</h2>' + closeButton() + '</div>' +
+      '<form><label>Username<input name="username" required minlength="3" maxlength="32" autocomplete="off" autocapitalize="none" value="' + html(account?.username) + '"></label>' +
+      '<label>' + (account ? 'New password' : 'Password') + '<input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>' +
+      '<p class="help">Set a password of at least 12 characters. Share the login details directly with ' + html(person.name) + '.</p><p class="error" role="alert"></p>' +
+      '<div class="dialog-actions">' + (account ? '<button type="button" class="danger" id="remove-login">Remove login</button>' : '') +
+      '<button class="primary">' + (account ? 'Reset login' : 'Create login') + '</button></div></form>';
+    const form = dialog.querySelector('form');
+    form.onsubmit = event => {
+      event.preventDefault();
+      return dialogAction(form, async () => {
+        await api(endpoint, 'PUT', Object.fromEntries(new FormData(form)));
+        form.reset();
+        dialog.close();
+        toast(account ? 'Login reset. Previous sessions ended.' : 'Login created.');
+      });
+    };
+    $('#remove-login')?.addEventListener('click', () => {
+      if (!confirm('Remove this login, end its sessions, and clear its two-factor setup?')) return;
+      dialogAction(form, async () => {
+        await api(endpoint, 'DELETE');
+        dialog.close();
+        toast('Login removed');
+      });
+    });
+    dialog.showModal();
+  } catch (error) { toast(error.message); }
+}
+
+function renderSecurity(enabled, setup, recoveryCodes) {
+  const dialog = $('#security-dialog');
+  const passwordField = '<label>Password<input type="password" name="password" required autocomplete="current-password"></label>';
+  const codeField = '<label>' + (enabled ? 'Authenticator or recovery code' : 'Six-digit authenticator code') +
+    '<input name="code" required autocomplete="one-time-code" maxlength="' + (enabled ? '32' : '6') + '"' + (enabled ? '' : ' inputmode="numeric"') + '></label>';
+  dialog.innerHTML = '<div class="dialog-head"><h2>Account security</h2>' + closeButton() + '</div>' +
+    '<p class="account-identity">Signed in as <strong>' + html(session.user.username) + '</strong></p>' +
+    (recoveryCodes ? '<section><h3>Save your recovery codes</h3><p class="help">Each code can be used once in place of an authenticator code. These codes are shown once.</p>' +
+      '<pre class="recovery-list">' + recoveryCodes.map(html).join('\n') + '</pre><button type="button" id="copy-recovery" class="secondary">Copy recovery codes</button></section>' :
+      '<form id="two-factor-form"><h3>' + (enabled ? 'Two-factor authentication is on' : 'Set up two-factor authentication') + '</h3>' +
+      (setup ? '<p class="help">Add a time-based account in your authenticator app. Use the account name Family Huddle and this setup key.</p>' +
+        '<label>Setup key<input id="totp-key" readonly value="' + html(setup.secret) + '"></label>' +
+        '<div><button type="button" id="copy-setup" class="secondary">Copy setup key</button> <a class="secondary" href="' + html(setup.uri) + '">Open authenticator</a></div>' + codeField :
+        passwordField + (enabled ? codeField : '<p class="help">Use an authenticator app for a second check when you sign in.</p>')) +
+      '<p class="error" role="alert"></p><div class="dialog-actions"><button class="' + (enabled ? 'danger' : 'primary') + '">' +
+      (enabled ? 'Turn off two-factor authentication' : setup ? 'Confirm setup' : 'Continue setup') + '</button></div></form>');
+  const form = $('#two-factor-form');
+  if (form) form.onsubmit = event => {
+    event.preventDefault();
+    return dialogAction(form, async () => {
+      const data = Object.fromEntries(new FormData(form));
+      if (enabled) {
+        await api('/session/two-factor', 'DELETE', data);
+        renderSecurity(false);
+        toast('Two-factor authentication turned off');
+      } else if (setup) {
+        const result = await api('/session/two-factor/enable', 'POST', data);
+        renderSecurity(true, null, result.recoveryCodes);
+        $('#copy-recovery').focus();
+      } else {
+        const settings = await api('/session/two-factor/setup', 'POST', data);
+        renderSecurity(false, settings);
+        $('#totp-key').focus();
+      }
+    });
+  };
+  $('#copy-setup')?.addEventListener('click', async () => {
+    const field = $('#totp-key');
+    field.select();
+    try { await navigator.clipboard.writeText(field.value); toast('Setup key copied'); }
+    catch { toast('Select and copy the setup key.'); }
+  });
+  $('#copy-recovery')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(recoveryCodes.join('\n')); toast('Recovery codes copied'); }
+    catch { toast('Select and copy the recovery codes.'); }
+  });
+}
+
+async function openSecurity() {
+  try {
+    const { enabled } = await api('/session/two-factor');
+    renderSecurity(enabled);
+    $('#security-dialog').showModal();
+  } catch (error) { toast(error.message); }
 }
 
 function renderAccess(issued) {
@@ -524,6 +620,11 @@ $('#mobile-share').onclick = () => {
   $('#share').click();
 };
 $('#mobile-sign-out').onclick = () => $('#sign-out').click();
+$('#security').onclick = openSecurity;
+$('#mobile-security').onclick = () => {
+  $('#menu-dialog').close();
+  openSecurity();
+};
 $('#day-dialog').addEventListener('close', () => {
   if (!mobile()) return;
   $('#calendar').querySelector('.day-number[data-day="' + selected + '"]')?.focus({ preventScroll: true });
@@ -589,21 +690,43 @@ $('#sign-out').onclick = async () => {
   try { await api('/session', 'DELETE'); location.reload(); } catch (error) { toast(error.message); }
 };
 document.addEventListener('click', event => event.target.closest('[data-close]')?.closest('dialog').close());
-$('#login-form').onsubmit = async event => {
+const signInForm = $('#login-form');
+function requestCode(show) {
+  $('#login-code').hidden = !show;
+  signInForm.elements.code.disabled = !show;
+  signInForm.elements.code.required = show;
+  if (!show) signInForm.elements.code.value = '';
+}
+
+requestCode(false);
+signInForm.elements.username.addEventListener('input', () => requestCode(false));
+signInForm.elements.password.addEventListener('input', () => requestCode(false));
+signInForm.onsubmit = event => {
   event.preventDefault();
-  await dialogAction(event.currentTarget, async () => {
-    await api('/session', 'POST', { password: $('#login-form').elements.password.value });
-    $('#login-form').reset();
+  return dialogAction(signInForm, async () => {
+    const result = await api('/session', 'POST', Object.fromEntries(new FormData(signInForm)));
+    if (result.requiresTwoFactor) {
+      requestCode(true);
+      signInForm.elements.code.focus();
+      return;
+    }
+    signInForm.reset();
+    requestCode(false);
     await start();
   });
 };
 
 async function start() {
-  const session = await api('/session');
+  session = await api('/session');
   $('#login').hidden = session.signedIn;
   $('#app').hidden = !session.signedIn;
-  $('#sign-out').hidden = session.demo || kiosk;
-  $('#mobile-sign-out').hidden = session.demo || kiosk;
+  const owner = session.user?.role === 'owner';
+  $('#edit-family').hidden = !owner;
+  $('#share').hidden = !owner;
+  $('#mobile-share').hidden = !owner;
+  for (const selector of ['#sign-out', '#mobile-sign-out', '#security', '#mobile-security']) {
+    $(selector).hidden = session.demo || kiosk || !session.signedIn;
+  }
   if (session.signedIn) await refresh();
 }
 

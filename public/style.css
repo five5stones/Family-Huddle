@@ -324,3 +324,6 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 @media (max-width: 390px) {
   .year-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.account-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.account-identity { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.recovery-list { background: var(--accent-soft); border-radius: 9px; padding: 11px; width: fit-content; user-select: text; }
