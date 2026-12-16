@@ -1,3 +1,5 @@
+import { palette } from './colors.js';
+
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
 const planner = location.pathname === '/holidays';
@@ -5,7 +7,6 @@ const mobileLayout = matchMedia('(max-width: 760px)');
 const mobile = () => mobileLayout.matches && !kiosk;
 const addButton = $('#new');
 const addLabel = planner ? 'New holiday' : 'New entry';
-const colors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
 const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 let calendar;
@@ -326,11 +327,11 @@ async function dialogAction(form, action) {
 function renderFamily(person) {
   const dialog = $('#family-dialog');
   const used = new Set(calendar.members.filter(item => item.id !== person?.id).map(item => item.color));
-  const free = colors.find(color => !used.has(color));
+  const free = palette.find(({ color }) => !used.has(color))?.color;
   dialog.innerHTML = '<div class="dialog-head"><h2>Family members</h2>' + closeButton() + '</div>' +
     '<div class="manage-members">' + calendar.members.map(item => '<button type="button" class="manage-member" data-member="' + item.id + '"><span class="avatar" style="--person:' + item.color + '">' + html(initials(item)) + '</span>' + html(item.name) + '<span>Edit</span></button>').join('') + '</div>' +
     (person || free ? '<form id="member-form"><h3>' + (person ? 'Edit member' : 'Add a member') + '</h3><label>Name<input name="name" required maxlength="28" value="' + html(person?.name) + '"></label>' +
-      '<fieldset class="palette"><legend>Colour</legend><div>' + colors.map((color, index) => '<label><input type="radio" name="color" value="' + color + '" aria-label="' + ['Purple', 'Teal', 'Orange', 'Pink', 'Blue', 'Olive', 'Red', 'Slate'][index] + '"' + (color === (person?.color || free) ? ' checked' : '') + (used.has(color) ? ' disabled' : '') + '><span style="--person:' + color + '"></span></label>').join('') + '</div></fieldset><p class="error" role="alert"></p>' +
+      '<fieldset class="palette"><legend>Colour</legend><div>' + palette.map(({ color, name }) => '<label><input type="radio" name="color" value="' + color + '" aria-label="' + name + '"' + (color === (person?.color || free) ? ' checked' : '') + (used.has(color) ? ' disabled' : '') + '><span style="--person:' + color + '"></span></label>').join('') + '</div></fieldset><p class="error" role="alert"></p>' +
       '<div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' : '<p>All available colours are in use.</p>') +
     (person && person.id !== 'family' ? '<div class="account-section"><button type="button" id="manage-login" class="secondary">Manage login</button></div>' : '');
   $('#manage-login')?.addEventListener('click', () => openMemberLogin(person));

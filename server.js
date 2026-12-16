@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { addDays, dateKey, toICalendar, validDate } from './calendar.js';
 import { acceptedStep, newSecret } from './two-factor.js';
+import { palette } from './public/colors.js';
 
 const demo = process.argv.includes('--demo');
 const password = process.env.HUDDLE_PASSWORD;
@@ -58,7 +59,9 @@ const putMember = db.prepare('INSERT INTO members VALUES (?, ?, ?) ON CONFLICT(i
 const members = () => selectMembers.all();
 const entries = () => selectEntries.all().map(row => JSON.parse(row.payload))
   .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title));
-const allColors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
+const allColors = palette.map(({ color }) => color);
+const previousColors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
+const colorUpgrades = new Map(previousColors.map((color, index) => [color, allColors[index]]));
 const today = () => dateKey(new Date());
 const now = () => new Date().toISOString();
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -120,6 +123,8 @@ try {
     }
     setOnce.run('initialized', '1');
   }
+  const updateColor = db.prepare('UPDATE members SET color = ? WHERE color = ?');
+  for (const [before, after] of colorUpgrades) updateColor.run(after, before);
   const mode = selectMembers.all().some(member => member.id === 'parent1') ? 'demo' : 'household';
   if (demo !== (mode === 'demo')) throw new Error('Use separate storage directories for demo and household data.');
   if (lookupAccount.get(ownerUsername)) throw new Error('The owner username conflicts with an existing member login.');
@@ -310,6 +315,7 @@ const assets = new Map([
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
   ['/holidays', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/colors.js', ['colors.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
 ].map(([url, [file, type]]) => [url, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
 const keyLookup = db.prepare('SELECT * FROM access_keys WHERE digest = ? AND type = ?');
@@ -454,10 +460,11 @@ async function handle(request, response) {
     const existing = members();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (method === 'PUT' && !existing.some(member => member.id === id)) throw new RequestError(404, 'Member not found.');
-    if (!name || name.length > 28 || !allColors.includes(body.color)) throw new RequestError(400, 'Enter a name of up to 28 characters and choose a colour.');
-    if (existing.some(member => member.id !== id && member.color === body.color)) throw new RequestError(400, 'That colour is already in use.');
-    putMember.run(id, name, body.color);
-    return respond(response, { id, name, color: body.color });
+    const color = colorUpgrades.get(body.color) || body.color;
+    if (!name || name.length > 28 || !allColors.includes(color)) throw new RequestError(400, 'Enter a name of up to 28 characters and choose a colour.');
+    if (existing.some(member => member.id !== id && member.color === color)) throw new RequestError(400, 'That colour is already in use.');
+    putMember.run(id, name, color);
+    return respond(response, { id, name, color });
   }
   if (path === '/api/access' && method === 'GET') {
     return respond(response, db.prepare('SELECT id, type, label, member FROM access_keys ORDER BY created_at DESC').all());

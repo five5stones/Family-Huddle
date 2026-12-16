@@ -47,8 +47,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .member { gap: 9px; display: flex; align-items: center; padding: 6px 8px; border: 0; background: transparent; border-radius: 8px; text-align: left; font-size: 13px; font-weight: 580; min-width: 0; }
 .member > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member[aria-pressed=true] { background: #f1edf8; color: var(--accent); }
-.avatar { display: inline-grid; place-items: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; background: color-mix(in srgb, var(--person, #6d5e90) 15%, white); color: color-mix(in srgb, var(--person, #6d5e90) 83%, #1e1935); font-weight: 760; font-size: 11px; line-height: 1; }
-.all-avatar { --person: #817b92; }
+.avatar { display: inline-grid; place-items: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; background: var(--person, #4a596d); color: #fff; font-weight: 760; font-size: 11px; line-height: 1; }
+.all-avatar { --person: #666075; }
 .avatars { display: inline-flex; align-items: center; flex: 0 0 auto; }
 .avatar.small { width: 17px; height: 17px; font-size: 8px; }
 .avatars .small + .small { margin-left: -3px; border: 1px solid #fff; }
@@ -94,14 +94,16 @@ button.day-number:hover { background: #eae2f7; }
 button.day-number.current:hover { background: #443575; }
 .day-items { display: flex; flex-direction: column; align-self: start; gap: 3px; min-width: 0; padding: 0 4px; }
 .entry-chip, .holiday-strip { min-width: 0; overflow: hidden; border: 0; text-align: left; display: flex; width: 100%; align-items: center; gap: 4px; border-radius: 4px; min-height: 22px; padding: 2px 4px; font-size: 10px; line-height: 1.25; font-weight: 650; }
-.entry-chip { color: #29273b; background: color-mix(in srgb, var(--person) 9%, white); }
-button.entry-chip:hover, button.holiday-strip:hover { box-shadow: inset 0 0 0 1.5px var(--person); }
+.entry-chip { color: var(--ink); background: color-mix(in srgb, var(--person) 22%, white); border-inline-start: 2px solid var(--person); }
+button.entry-chip:hover { box-shadow: inset 0 0 0 1.5px var(--person); }
+button.holiday-strip:hover { box-shadow: inset 0 0 0 1px #fff; }
+.holiday-strip .avatar { color: var(--person); background: #fff; }
 .entry-dot { width: 6px; height: 6px; flex: 0 0 auto; background: var(--person, var(--accent)); border-radius: 50%; }
 .task-mark { width: 10px; height: 10px; border: 1.2px solid var(--person); border-radius: 2px; flex: 0 0 auto; display: grid; place-items: center; color: var(--person); font-size: 9px; font-style: normal; }
 .completed .chip-title { text-decoration: line-through; }
 .chip-title, .strip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-time { font-size: 9px; color: #585569; flex: 0 0 auto; }
-.holiday-strip { width: auto; margin: 0 4px; padding-inline: 6px; background: color-mix(in srgb, var(--person) 18%, white); color: color-mix(in srgb, var(--person) 67%, #18152a); border-left: 3px solid var(--person); min-height: 20px; }
+.chip-time { font-size: 9px; color: #3d3d50; flex: 0 0 auto; }
+.holiday-strip { width: auto; margin: 0 4px; padding-inline: 6px; background: var(--person); color: #fff; min-height: 20px; }
 .more { border: 0; background: none; align-self: start; padding: 1px; color: var(--accent); font-size: 10px; font-weight: 680; }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 13px 2px 2px; color: var(--muted); font-size: 11px; }
 .legend span { display: flex; align-items: center; gap: 5px; }
@@ -115,7 +117,7 @@ button.entry-chip:hover, button.holiday-strip:hover { box-shadow: inset 0 0 0 1.
 .agenda-header h2 { margin: 0; font-size: 26px; letter-spacing: -.06em; line-height: 1; }
 .agenda-body { padding: 12px; display: grid; gap: 8px; min-height: 68px; }
 .empty-agenda { color: var(--muted); font-size: 13px; margin: 5px 4px; }
-.agenda-item { padding: 8px; background: color-mix(in srgb, var(--person) 8%, #fff); border-left: 3px solid var(--person); border-radius: 6px; min-width: 0; }
+.agenda-item { padding: 8px; background: color-mix(in srgb, var(--person) 16%, white); border-left: 4px solid var(--person); border-radius: 6px; min-width: 0; }
 .agenda-item-top { display: flex; align-items: start; justify-content: space-between; gap: 6px; }
 .agenda-entry { background: none; border: 0; padding: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
 .agenda-entry:hover strong { text-decoration: underline; }
@@ -304,10 +306,10 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 .planner-day { grid-row: 1; display: grid; place-items: center; padding: 0; border: 0; background: transparent; min-height: 25px; border-radius: 5px; font-size: 11px; }
 .planner-day:hover, .planner-day.drop-preview { background: #e9ddf7; color: #3f2d69; }
 .planner-day.current { background: var(--accent); color: #fff; font-weight: 700; }
-.planner-strip { display: flex; align-items: stretch; min-width: 0; margin: 1px; color: color-mix(in srgb, var(--person) 75%, #1e1935); border-radius: 4px; background: color-mix(in srgb, var(--person) 15%, white); }
+.planner-strip { display: flex; align-items: stretch; min-width: 0; margin: 1px; color: var(--ink); border-radius: 4px; background: color-mix(in srgb, var(--person) 27%, white); }
 .planner-strip button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; padding: 0 2px; border: 0; background: transparent; font-size: 10px; font-weight: 630; flex: 1; }
 .planner-strip button:hover { text-decoration: underline; }
-.drag-handle { display: grid; place-items: center; flex: 0 0 auto; width: 12px; min-height: 18px; background: color-mix(in srgb, var(--person) 24%, white); border-radius: 4px 0 0 4px; font-size: 12px; cursor: grab; touch-action: none; user-select: none; }
+.drag-handle { display: grid; place-items: center; flex: 0 0 auto; width: 12px; min-height: 18px; background: var(--person); color: #fff; border-radius: 4px 0 0 4px; font-size: 12px; cursor: grab; touch-action: none; user-select: none; }
 .drag-handle:active { cursor: grabbing; }
 .duration-options { display: flex; gap: 6px; }
 .duration-options .secondary { min-height: 31px; }
