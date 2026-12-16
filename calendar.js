@@ -49,7 +49,8 @@ export function toICalendar(entries, timezone) {
     } else {
       lines.push('DTSTART;VALUE=DATE:' + compact(item.date), 'DTEND;VALUE=DATE:' + compact(addDays(item.endDate, 1)), 'TRANSP:TRANSPARENT');
     }
-    lines.push('CATEGORIES:' + {event: 'Event', reminder: 'Reminder', holiday: 'Holiday'}[item.kind], 'END:VEVENT');
+    if (item.recurrence) lines.push('RRULE:' + item.recurrence);
+    lines.push('CATEGORIES:' + {event: 'Event', reminder: 'Reminder', holiday: 'Holiday', birthday: 'Birthday'}[item.kind], 'END:VEVENT');
   }
   lines.splice(5, 0, 'X-WR-TIMEZONE:' + timezone);
   return lines.concat('END:VCALENDAR', '').map(fold).join('\r\n');

@@ -39,12 +39,21 @@ Each signed-in user can enable time-based two-factor authentication in **Account
 - Open **Holiday planner** for the year view. Choose a date, pick a one- or two-week preset or set the last day directly, then choose the people involved. Drag the strip by its handle to shift the entire block. The edit form provides an exact-date option for keyboard use and for moving a holiday to another year.
 - Open `/kiosk` in a browser or dashboard web view. It uses the household session, refreshes every 30 seconds, and hides editing controls. This version provides a standalone kiosk page. Cross-origin embedding is disabled.
 
+## Family lists
+
+Open **Lists** from the sidebar or mobile tab.
+
+- **Birthdays** tracks friends and extended family without creating login profiles. Enter the day and month, and optionally the birth year to calculate their age at each occurrence. Birthdays appear every year in the calendar and in the upcoming list. A 29 February birthday appears on 28 February in non-leap years.
+- **Shopping** supports multiple shared lists. Open an item's details to add a store, product URL, aisle and price. Select a store to order items by aisle and optionally filter to one aisle. Items without store assignments remain available under **No aisle**. Swipe right to tick off or restore an item and swipe left to open its details. Buttons and checkboxes provide the same actions.
+- **Receipt entry** accepts pasted or typed text with one item and amount per line, such as `Oat milk 1.65`. Review the matched items and prices before applying them to one store. Shopping links and aisles stay attached to their items. Prices use GBP.
+- **Christmas cards** lets you paste one recipient per line into reusable groups such as a school class or workplace. Choose a year and tick off cards as they are given or sent. Each year has its own checklist.
+
 ## Calendar clients and assistants
 
 **Calendar access** lets you download a calendar snapshot or create a revocable credential. The optional person scope includes entries for that person and whole-family entries. Credentials are shown once. Create a new credential if one is lost.
 
 - **Private feed**. Paste the generated HTTPS URL into the subscribing app's calendar settings. The client decides when it refreshes. The feed publishes reminders and holidays as free, all-day calendar entries. A standalone, reachable deployment is needed for outside services like Fastmail or IONOS to reach the feed. This is a one-way subscription.
-- **Read-only API**. Send a Bearer token to `GET /api/v1/calendar`. Optional `from` and `to` query parameters accept inclusive `YYYY-MM-DD` values and match overlapping entries. The JSON response contains `timezone`, `members` and `entries`. Each entry has a `kind` of `event`, `reminder` or `holiday`. A holiday's `endDate` is inclusive. Events have household-local `time` and `endTime`. The API token only grants access to this read endpoint.
+- **Read-only API**. Send a Bearer token to `GET /api/v1/calendar`. Optional `from` and `to` query parameters accept inclusive `YYYY-MM-DD` values and match overlapping entries. The JSON response contains `timezone`, `members` and `entries`. Each entry has a `kind` of `event`, `reminder`, `holiday` or `birthday`. Birthday occurrences include the age when a birth year is known. A request without dates includes birthdays for the current and following calendar years. A request with only one bound uses the rest of that bound’s year for birthdays. If specifying both, use up to 21 calendar years. Calendar subscriptions and exports include an annual birthday series with a stable title. A holiday's `endDate` is inclusive. Events have household-local `time` and `endTime`. The API token only grants access to this read endpoint.
 
 ```sh
 curl -H "Authorization: Bearer ${HUDDLE_API_TOKEN}" \

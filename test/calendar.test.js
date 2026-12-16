@@ -149,3 +149,63 @@ test('individual logins enforce owner permissions and two-factor recovery', { ti
   assert.equal((await request(endpoint, 'DELETE', null, owner)).status, 200);
   assert.equal((await request('/api/calendar', 'GET', null, newSession)).status, 401);
 });
+
+test('birthdays recur, receipt updates preserve store details, and card status is seasonal', { timeout: 15000 }, async t => {
+  const base = await startPrivateServer(t);
+  const credentials = await fetch(base + '/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'integration-test-password' })
+  });
+  const cookie = credentials.headers.get('set-cookie').split(';')[0];
+  const app = (path, method = 'GET', body) => fetch(base + path, {
+    method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const root = '/api/household';
+  const birthday = await (await app(root + '/birthdays', 'POST', { name: 'Gran', month: 2, day: 29, year: 1960 })).json();
+  assert.ok(birthday.id);
+  assert.equal((await app(root + '/birthdays', 'POST', { name: 'Invalid', month: 2, day: 29, year: 1961 })).status, 400);
+  const exportText = await (await app('/calendar.ics')).text();
+  assert.match(exportText, /RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1/);
+  const key = await (await app('/api/access', 'POST', { type: 'api', label: 'Assistant' })).json();
+  const result = await (await fetch(base + '/api/v1/calendar?from=2027-01-01&to=2028-12-31', {
+    headers: { Authorization: 'Bearer ' + key.token }
+  })).json();
+  assert.deepEqual(result.entries.map(item => [item.kind, item.date, item.age]), [
+    ['birthday', '2027-02-28', 67], ['birthday', '2028-02-29', 68]
+  ]);
+
+  const shop = await (await app(root + '/lists', 'POST', { kind: 'shopping', name: 'Groceries' })).json();
+  const shopURL = root + '/lists/' + shop.id;
+  const item = await (await app(shopURL + '/rows', 'POST', { name: 'Oat milk', offers: [
+    { store: 'Tesco', aisle: '4', url: 'https://example.com/oat-milk', price: 155 },
+    { store: 'Asda', aisle: '2', price: 145 }
+  ] })).json();
+  const invalidURL = await app(shopURL + '/rows', 'POST', { name: 'Invalid', offers: [{ store: 'Asda', url: 'javascript:alert(1)' }] });
+  assert.equal(invalidURL.status, 400);
+  await app(shopURL + '/rows/' + item.id, 'PATCH', { checked: true });
+  assert.equal((await app(shopURL + '/receipt', 'POST', { store: 'Tesco', prices: [{ id: item.id, price: 250 }, { id: 'missing', price: 110 }] })).status, 409);
+  let snapshot = await (await app(root)).json();
+  assert.equal(snapshot.lists[0].rows[0].offers[0].price, 155);
+  assert.equal((await app(shopURL + '/receipt', 'POST', { store: 'Tesco', prices: [{ id: item.id, price: 170 }] })).status, 200);
+  assert.equal((await app(shopURL + '/rows/' + item.id, 'PUT', item)).status, 409);
+  snapshot = await (await app(root)).json();
+  assert.deepEqual(snapshot.lists[0].rows[0].offers, [
+    { store: 'Tesco', aisle: '4', url: 'https://example.com/oat-milk', price: 170 },
+    { store: 'Asda', aisle: '2', url: '', price: 145 }
+  ]);
+  assert.equal(snapshot.lists[0].rows[0].checked, true);
+
+  const group = await (await app(root + '/lists', 'POST', { kind: 'cards', name: 'School class' })).json();
+  const groupURL = root + '/lists/' + group.id;
+  assert.equal((await app(groupURL + '/rows', 'POST', { names: ['Robin', 'Jamie'] })).status, 200);
+  snapshot = await (await app(root)).json();
+  const robin = snapshot.lists.find(list => list.id === group.id).rows[0];
+  await app(groupURL + '/rows/' + robin.id, 'PATCH', { year: 2027, sent: true });
+  await app(groupURL + '/rows/' + robin.id, 'PATCH', { year: 2028, sent: false });
+  snapshot = await (await app(root)).json();
+  assert.deepEqual(snapshot.lists.find(list => list.id === group.id).rows[0].sent, [2027]);
+  await app(groupURL, 'DELETE');
+  snapshot = await (await app(root)).json();
+  assert.equal(snapshot.lists.some(list => list.id === group.id), false);
+});

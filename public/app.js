@@ -1,13 +1,17 @@
 import { palette } from './colors.js';
+import { birthdayOccurrence } from './birthdays.js';
+import { setupLists } from './lists.js';
 
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
 const planner = location.pathname === '/holidays';
+const listsPage = location.pathname === '/lists';
 const mobileLayout = matchMedia('(max-width: 760px)');
 const mobile = () => mobileLayout.matches && !kiosk;
 const addButton = $('#new');
 const addLabel = planner ? 'New holiday' : 'New entry';
 const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
+let listTools;
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 let calendar;
 let session;
@@ -18,16 +22,26 @@ let accessKeys = [];
 let noticeTimer;
 
 document.body.classList.toggle('kiosk', kiosk);
-if (planner) {
+if (planner || listsPage) {
   const current = document.querySelector('nav [aria-current]');
   current.classList.remove('active');
   current.removeAttribute('aria-current');
-  const link = document.querySelector('nav [href="/holidays"]');
+  const link = document.querySelector('.sidebar nav [href="' + (planner ? '/holidays' : '/lists') + '"]');
   link.classList.add('active');
   link.setAttribute('aria-current', 'page');
-  $('.topbar-title > span:last-child').textContent = 'Holiday planner';
+  $('.topbar-title > span:last-child').textContent = planner ? 'Holiday planner' : 'Family lists';
   $('.mobile-nav [aria-current]').removeAttribute('aria-current');
-  $('.mobile-nav [href="/holidays"]').setAttribute('aria-current', 'page');
+  if (listsPage) $('.mobile-nav [href="/lists"]').setAttribute('aria-current', 'page');
+  $('.calendar-layout').hidden = true;
+}
+if (listsPage) {
+  $('#app').classList.add('lists-page');
+  $('.month-toolbar').hidden = true;
+  $('#lists-view').hidden = false;
+  addButton.hidden = true;
+  $('#mobile-add').hidden = true;
+}
+if (planner) {
   $('#prev').setAttribute('aria-label', 'Previous year');
   $('#next').setAttribute('aria-label', 'Next year');
   $('#today').textContent = 'This year';
@@ -77,7 +91,15 @@ function avatars(item) {
 }
 
 function filteredEntries() {
-  return calendar.entries.filter(item => !filter || item.people.includes(filter) || (filter !== 'family' && item.people.includes('family')));
+  const year = Number(month.slice(0, 4));
+  const occurrences = (calendar.birthdays || []).flatMap(birthday => [year - 1, year, year + 1].map(value => birthdayOccurrence(birthday, value)).filter(Boolean));
+  return calendar.entries.concat(occurrences).filter(item => !filter || item.people.includes(filter) || (filter !== 'family' && item.people.includes('family')));
+}
+
+function openCalendarItem(id) {
+  const item = filteredEntries().find(entry => entry.id === id);
+  if (item?.birthdayId) location.href = '/lists?view=birthdays&id=' + encodeURIComponent(item.birthdayId);
+  else if (item) openEntry(item);
 }
 
 function toast(message) {
@@ -120,7 +142,7 @@ function holidayLanes(days, holidays) {
 function eventChip(item, day) {
   const tag = kiosk ? 'span' : 'button';
   const details = item.kind === 'event' ? '<span class="chip-time">' + item.time + '</span>' : '';
-  const icon = item.kind === 'reminder' ? '<i class="task-mark" aria-hidden="true">' + (item.completed ? '✓' : '') + '</i>' : '<i class="entry-dot" aria-hidden="true"></i>';
+  const icon = item.kind === 'birthday' ? '<i class="birthday-mark" aria-hidden="true">✦</i>' : item.kind === 'reminder' ? '<i class="task-mark" aria-hidden="true">' + (item.completed ? '✓' : '') + '</i>' : '<i class="entry-dot" aria-hidden="true"></i>';
   return '<' + tag + ' class="entry-chip ' + item.kind + (item.completed ? ' completed' : '') + '" ' +
     (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + day + '" ') + 'style="--person:' + member(item.people[0]).color + '" title="' + html(item.title) + '">' +
     icon + details + '<span class="chip-title">' + html(item.title) + '</span>' + avatars(item) + '</' + tag + '>';
@@ -166,14 +188,14 @@ function renderCalendar(items) {
 
 function renderAgenda(items) {
   const dayItems = items.filter(item => item.date <= selected && item.endDate >= selected)
-    .sort((a, b) => ['holiday', 'event', 'reminder'].indexOf(a.kind) - ['holiday', 'event', 'reminder'].indexOf(b.kind));
+    .sort((a, b) => ['holiday', 'birthday', 'event', 'reminder'].indexOf(a.kind) - ['holiday', 'birthday', 'event', 'reminder'].indexOf(b.kind));
   const options = { day: 'numeric', month: 'long' };
   $('#agenda').innerHTML = '<div class="agenda-header"><div><p class="eyebrow">' + (selected === calendar.today ? 'Today' : html(formatDate(selected, { weekday: 'long' }))) +
     '</p><h2 id="agenda-title">' + html(formatDate(selected, options)) + '</h2></div>' +
     '<button type="button" class="icon-button agenda-dismiss" data-close aria-label="Close day agenda">×</button></div><div class="agenda-body">' +
     (dayItems.length ? dayItems.map(item => {
       const dateRange = formatDate(item.date, options) + (item.endDate === item.date ? '' : ' – ' + formatDate(item.endDate, options));
-      const subtitle = item.kind === 'event' ? item.time + ' – ' + item.endTime : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
+      const subtitle = item.kind === 'birthday' ? item.notes || 'Annual birthday reminder' : item.kind === 'event' ? item.time + ' – ' + item.endTime : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
       return '<article class="agenda-item ' + item.kind + '" style="--person:' + member(item.people[0]).color + '">' +
         '<div class="agenda-item-top"><button class="agenda-entry" data-entry="' + item.id + '"><strong>' + html(item.title) + '</strong><small>' + html(subtitle) + '</small></button>' + avatars(item) + '</div>' +
         (item.kind === 'reminder' ? '<label class="done-control"><input type="checkbox" data-complete="' + item.id + '"' + (item.completed ? ' checked' : '') + '> Mark done</label>' : '') + '</article>';
@@ -213,10 +235,11 @@ function renderPlanner(holidays) {
 }
 
 function render() {
+  renderMembers();
+  if (listsPage) return;
   $('#month-title').textContent = planner ? month.slice(0, 4) : formatDate(month, { month: 'long', year: 'numeric' });
   $('#month-caption').textContent = planner ? 'Year view' : kiosk ? 'Family wall calendar' : 'Month view';
   const items = filteredEntries();
-  renderMembers();
   if (planner) renderPlanner(items.filter(item => item.kind === 'holiday'));
   else {
     renderCalendar(items);
@@ -657,7 +680,7 @@ $('#calendar').onclick = event => {
   selected = button.dataset.day;
   if (button.dataset.entry) {
     renderAgenda(filteredEntries());
-    openEntry(calendar.entries.find(item => item.id === button.dataset.entry));
+    openCalendarItem(button.dataset.entry);
   } else {
     if (monthOf(selected) !== month) month = monthOf(selected);
     render();
@@ -665,7 +688,7 @@ $('#calendar').onclick = event => {
 };
 $('#agenda').onclick = event => {
   const entry = event.target.closest('[data-entry]');
-  if (entry) openEntry(calendar.entries.find(item => item.id === entry.dataset.entry));
+  if (entry) openCalendarItem(entry.dataset.entry);
   if (event.target.closest('#add-day')) openEntry();
 };
 $('#agenda').onchange = async event => {
@@ -728,7 +751,10 @@ async function start() {
   for (const selector of ['#sign-out', '#mobile-sign-out', '#security', '#mobile-security']) {
     $(selector).hidden = session.demo || kiosk || !session.signedIn;
   }
-  if (session.signedIn) await refresh();
+  if (session.signedIn) {
+    await refresh();
+    if (listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
+  }
 }
 
 start().catch(error => toast(error.message));

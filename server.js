@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { addDays, dateKey, toICalendar, validDate } from './calendar.js';
 import { acceptedStep, newSecret } from './two-factor.js';
 import { palette } from './public/colors.js';
+import { makeHousehold } from './household.js';
 
 const demo = process.argv.includes('--demo');
 const password = process.env.HUDDLE_PASSWORD;
@@ -310,10 +311,14 @@ function respond(response, body, status = 200, type = 'application/json; charset
   response.end(type.startsWith('application/json') ? JSON.stringify(body) : body);
 }
 
+const household = makeHousehold(db, demo, today);
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
   ['/holidays', ['index.html', 'text/html; charset=utf-8']],
+  ['/lists', ['index.html', 'text/html; charset=utf-8']],
+  ['/lists.js', ['lists.js', 'text/javascript; charset=utf-8']],
+  ['/birthdays.js', ['birthdays.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/colors.js', ['colors.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
@@ -376,6 +381,16 @@ async function handle(request, response) {
     const access = token && keyLookup.get(digest(token), feed ? 'feed' : 'api');
     if (!access) throw new RequestError(path === '/api/v1/calendar' ? 401 : 404, 'Calendar access key is missing or invalid.');
     const result = limitedCalendar(url, access.member);
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    const year = Number(today().slice(0, 4));
+    if (feed && !from && !to) {
+      return respond(response, method === 'HEAD' ? '' : toICalendar(result.concat(household.birthdaySeries(year)), timezone), 200, 'text/calendar; charset=utf-8');
+    }
+    const first = from || (to ? to.slice(0, 4) + '-01-01' : year + '-01-01');
+    const last = to || (from ? from.slice(0, 4) + '-12-31' : (year + 1) + '-12-31');
+    result.push(...household.birthdayEntries(first, last));
+    result.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
     if (feed) return respond(response, method === 'HEAD' ? '' : toICalendar(result, timezone), 200, 'text/calendar; charset=utf-8');
     const visibleMembers = access.member ? members().filter(member => member.id === access.member || member.id === 'family' || result.some(item => item.people.includes(member.id))) : members();
     if (method === 'HEAD') { response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); return response.end(); }
@@ -429,11 +444,14 @@ async function handle(request, response) {
       return respond(response, { username });
     }
   }
+  if (path === '/api/household' || path.startsWith('/api/household/')) {
+    return household.handle(path, method, request, response, jsonBody, respond);
+  }
   if (path === '/api/calendar' && method === 'GET') {
-    return respond(response, { timezone, today: today(), members: members(), entries: entries(), demo });
+    return respond(response, { timezone, today: today(), members: members(), entries: entries(), birthdays: household.birthdays(), demo });
   }
   if (path === '/calendar.ics' && method === 'GET') {
-    return respond(response, toICalendar(entries(), timezone), 200, 'text/calendar; charset=utf-8', { 'Content-Disposition': 'attachment; filename="family-huddle.ics"' });
+    return respond(response, toICalendar(entries().concat(household.birthdaySeries(Number(today().slice(0, 4)))), timezone), 200, 'text/calendar; charset=utf-8', { 'Content-Disposition': 'attachment; filename="family-huddle.ics"' });
   }
   const entry = path.match(/^\/api\/entries\/([a-f0-9-]{36})$/);
   if ((path === '/api/entries' && method === 'POST') || (entry && method === 'PUT')) {

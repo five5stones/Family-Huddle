@@ -26,6 +26,7 @@
       <nav aria-label="Calendar views">
         <a href="/" class="nav-item active" aria-current="page"><span class="nav-icon calendar-icon" aria-hidden="true"></span> Calendar</a>
         <a href="/holidays" class="nav-item"><span class="nav-icon" aria-hidden="true">⚑</span> Holiday planner</a>
+        <a href="/lists" class="nav-item"><span class="nav-icon list-icon" aria-hidden="true"></span> Lists</a>
         <a href="/kiosk" class="nav-item"><span class="nav-icon screen-icon" aria-hidden="true"></span> Kiosk mode</a>
         <button id="share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span> Calendar access</button>
       </nav>
@@ -56,6 +57,7 @@
             <button id="today" class="secondary">Today</button>
           </div>
         </div>
+        <section id="lists-view" aria-labelledby="lists-title" hidden></section>
         <section id="planner" aria-labelledby="month-title" hidden>
           <p class="planner-instructions">Select a date to add a holiday. Drag a strip by its handle to move it.</p>
           <div id="year-grid" class="year-grid"></div>
@@ -75,7 +77,7 @@
     </main>
     <nav class="mobile-nav" aria-label="Mobile calendar views">
       <a href="/" aria-current="page"><span class="nav-icon calendar-icon" aria-hidden="true"></span>Calendar</a>
-      <a href="/holidays"><span class="nav-icon" aria-hidden="true">⚑</span>Holidays</a>
+      <a href="/lists"><span class="nav-icon list-icon" aria-hidden="true"></span>Lists</a>
       <div id="mobile-add"></div>
       <button id="show-family"><span class="nav-icon family-icon" aria-hidden="true"></span>Family</button>
       <button id="show-menu"><span class="nav-icon more-icon" aria-hidden="true">···</span>More</button>
@@ -88,6 +90,7 @@
   <dialog id="menu-dialog" class="mobile-sheet" aria-labelledby="menu-title">
     <div class="dialog-head"><h2 id="menu-title">More</h2><button type="button" data-close class="icon-button close" aria-label="Close menu">×</button></div>
     <div class="mobile-menu-links">
+      <a class="nav-item" href="/holidays"><span class="nav-icon" aria-hidden="true">⚑</span>Holiday planner</a>
       <a class="nav-item" href="/kiosk"><span class="nav-icon screen-icon" aria-hidden="true"></span>Kiosk mode</a>
       <button id="mobile-share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span>Calendar access</button>
       <a class="nav-item" href="/calendar.ics"><span class="nav-icon" aria-hidden="true">↓</span>Export calendar</a>
@@ -97,6 +100,7 @@
   </dialog>
   <dialog id="member-login-dialog"></dialog>
   <dialog id="security-dialog"></dialog>
+  <dialog id="lists-dialog" aria-labelledby="lists-dialog-title"></dialog>
   <dialog id="entry-dialog"></dialog>
   <dialog id="family-dialog"></dialog>
   <dialog id="access-dialog"></dialog>
