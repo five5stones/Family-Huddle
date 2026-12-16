@@ -1,0 +1,546 @@
+const $ = selector => document.querySelector(selector);
+const kiosk = location.pathname === '/kiosk';
+const planner = location.pathname === '/holidays';
+const colors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
+const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+let calendar;
+let selected;
+let month;
+let filter = '';
+let accessKeys = [];
+let noticeTimer;
+
+document.body.classList.toggle('kiosk', kiosk);
+if (planner) {
+  const current = document.querySelector('nav [aria-current]');
+  current.classList.remove('active');
+  current.removeAttribute('aria-current');
+  const link = document.querySelector('nav [href="/holidays"]');
+  link.classList.add('active');
+  link.setAttribute('aria-current', 'page');
+  $('.topbar-title > span:last-child').textContent = 'Holiday planner';
+  $('#new').innerHTML = '<span aria-hidden="true">+</span> New holiday';
+  $('#prev').setAttribute('aria-label', 'Previous year');
+  $('#next').setAttribute('aria-label', 'Next year');
+  $('#today').textContent = 'This year';
+  $('#planner').hidden = false;
+  $('.calendar-layout').hidden = true;
+}
+
+function html(value = '') {
+  return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+}
+
+function dateObject(key) {
+  return new Date(key + 'T12:00:00');
+}
+
+function dateKey(date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function offset(key, days) {
+  const date = dateObject(key);
+  date.setDate(date.getDate() + days);
+  return dateKey(date);
+}
+
+function formatDate(key, options) {
+  return dateObject(key).toLocaleDateString('en-GB', options);
+}
+
+function monthOf(key) {
+  return key.slice(0, 7) + '-01';
+}
+
+function member(id) {
+  return calendar.members.find(person => person.id === id) || calendar.members[0];
+}
+
+function initials(person) {
+  return person.id === 'family' ? 'F' : person.name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+}
+
+function avatars(item) {
+  return '<span class="avatars">' + item.people.map(id => {
+    const person = member(id);
+    return '<span class="avatar small" style="--person:' + person.color + '" title="' + html(person.name) + '" aria-label="' + html(person.name) + '">' + html(initials(person)) + '</span>';
+  }).join('') + '</span>';
+}
+
+function filteredEntries() {
+  return calendar.entries.filter(item => !filter || item.people.includes(filter) || (filter !== 'family' && item.people.includes('family')));
+}
+
+function toast(message) {
+  const notice = $('#notice');
+  notice.textContent = message;
+  notice.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 4200);
+}
+
+async function api(path, method = 'GET', body) {
+  const result = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await result.json();
+  if (!result.ok) throw new Error(data.error);
+  return data;
+}
+
+function renderMembers() {
+  const focused = document.activeElement?.dataset.filter;
+  $('#members').innerHTML = [
+    '<button class="member" data-filter="" aria-pressed="' + !filter + '"><span class="avatar all-avatar" aria-hidden="true">◉</span><span>Everyone</span></button>',
+    ...calendar.members.map(person => '<button class="member" data-filter="' + person.id + '" aria-pressed="' + (filter === person.id) + '"><span class="avatar" style="--person:' + person.color + '" aria-hidden="true">' + html(initials(person)) + '</span><span>' + html(person.name) + '</span></button>')
+  ].join('');
+  if (focused !== undefined) [...$('#members').children].find(button => button.dataset.filter === focused)?.focus();
+}
+
+function holidayLanes(days, holidays) {
+  const lanes = [];
+  for (const item of holidays) {
+    const start = days.findIndex(day => day >= item.date);
+    const end = days.findLastIndex(day => day <= item.endDate);
+    if (start === -1 || end < start) continue;
+    let lane = lanes.find(row => row.at(-1).end < start);
+    if (!lane) { lane = []; lanes.push(lane); }
+    lane.push({ item, start, end });
+  }
+  return lanes;
+}
+
+function eventChip(item, day) {
+  const tag = kiosk ? 'span' : 'button';
+  const details = item.kind === 'event' ? '<span class="chip-time">' + item.time + '</span>' : '';
+  const icon = item.kind === 'reminder' ? '<i class="task-mark" aria-hidden="true">' + (item.completed ? '✓' : '') + '</i>' : '<i class="entry-dot" aria-hidden="true"></i>';
+  return '<' + tag + ' class="entry-chip ' + item.kind + (item.completed ? ' completed' : '') + '" ' +
+    (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + day + '" ') + 'style="--person:' + member(item.people[0]).color + '" title="' + html(item.title) + '">' +
+    icon + details + '<span class="chip-title">' + html(item.title) + '</span>' + avatars(item) + '</' + tag + '>';
+}
+
+function renderCalendar(items) {
+  const shift = (dateObject(month).getDay() + 6) % 7;
+  const beginning = offset(month, -shift);
+  const last = dateObject(month);
+  last.setMonth(last.getMonth() + 1, 0);
+  const rowCount = Math.ceil((shift + last.getDate()) / 7);
+  const weeks = [];
+
+  for (let row = 0; row < rowCount; row++) {
+    const days = Array.from({ length: 7 }, (_, column) => offset(beginning, row * 7 + column));
+    const lanes = holidayLanes(days, items.filter(item => item.kind === 'holiday'));
+    const backgrounds = days.map(day => '<div class="day-background' + (monthOf(day) !== month ? ' outside' : '') + (day === selected ? ' selected' : '') + '" aria-hidden="true"></div>').join('');
+    const dates = days.map((day, index) => {
+      const full = formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' });
+      const tag = kiosk ? 'span' : 'button';
+      return '<' + tag + ' class="day-number' + (day === calendar.today ? ' current' : '') + (monthOf(day) !== month ? ' outside' : '') + '" style="grid-column:' + (index + 1) + '" ' +
+        (kiosk ? '' : 'data-day="' + day + '" aria-pressed="' + (day === selected) + '" aria-label="' + html(full) + '"') + '>' + Number(day.slice(-2)) + '</' + tag + '>';
+    }).join('');
+    const strips = lanes.flatMap((lane, rowIndex) => lane.map(({ item, start, end }) => {
+      const tag = kiosk ? 'span' : 'button';
+      return '<' + tag + ' class="holiday-strip" style="grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (rowIndex + 2) + ';--person:' + member(item.people[0]).color + '" ' +
+        (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + days[start] + '" ') + 'title="' + html(item.title) + '"><span aria-hidden="true">⚑</span><span class="strip-title">' + html(item.title) + '</span>' + avatars(item) + '</' + tag + '>';
+    })).join('');
+    const dayItems = days.map((day, column) => {
+      const current = items.filter(item => item.kind !== 'holiday' && item.date === day);
+      const shown = current.slice(0, 3);
+      const more = current.length - shown.length;
+      return '<div class="day-items" style="grid-row:' + (lanes.length + 2) + ';grid-column:' + (column + 1) + '">' + shown.map(item => eventChip(item, day)).join('') +
+        (more ? (kiosk ? '<span class="more">+' + more + ' more</span>' : '<button class="more" data-day="' + day + '">+' + more + ' more</button>') : '') + '</div>';
+    }).join('');
+    weeks.push('<div class="week"><div class="week-backgrounds">' + backgrounds + '</div><div class="week-content">' + dates + strips + dayItems + '</div></div>');
+  }
+  const focusDay = document.activeElement?.classList.contains('day-number') ? document.activeElement.dataset.day : undefined;
+  $('#calendar').innerHTML = '<div class="weekdays">' + weekdays.map(day => '<span>' + day + '</span>').join('') + '</div>' + weeks.join('');
+  if (focusDay) $('#calendar').querySelector('.day-number[data-day="' + focusDay + '"]')?.focus();
+}
+
+function renderAgenda(items) {
+  const dayItems = items.filter(item => item.date <= selected && item.endDate >= selected)
+    .sort((a, b) => ['holiday', 'event', 'reminder'].indexOf(a.kind) - ['holiday', 'event', 'reminder'].indexOf(b.kind));
+  const options = { day: 'numeric', month: 'long' };
+  $('#agenda').innerHTML = '<div class="agenda-header"><p class="eyebrow">' + (selected === calendar.today ? 'Today' : html(formatDate(selected, { weekday: 'long' }))) +
+    '</p><h2>' + html(formatDate(selected, options)) + '</h2></div><div class="agenda-body">' +
+    (dayItems.length ? dayItems.map(item => {
+      const dateRange = formatDate(item.date, options) + (item.endDate === item.date ? '' : ' – ' + formatDate(item.endDate, options));
+      const subtitle = item.kind === 'event' ? item.time + ' – ' + item.endTime : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
+      return '<article class="agenda-item ' + item.kind + '" style="--person:' + member(item.people[0]).color + '">' +
+        '<div class="agenda-item-top"><button class="agenda-entry" data-entry="' + item.id + '"><strong>' + html(item.title) + '</strong><small>' + html(subtitle) + '</small></button>' + avatars(item) + '</div>' +
+        (item.kind === 'reminder' ? '<label class="done-control"><input type="checkbox" data-complete="' + item.id + '"' + (item.completed ? ' checked' : '') + '> Mark done</label>' : '') + '</article>';
+    }).join('') : '<p class="empty-agenda">Nothing on the calendar for this day.</p>') +
+    '</div><button id="add-day" class="agenda-add"><span aria-hidden="true">＋</span> Add to this day</button>';
+}
+
+function renderPlanner(holidays) {
+  const year = month.slice(0, 4);
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const start = year + '-' + String(index + 1).padStart(2, '0') + '-01';
+    const first = offset(start, -((dateObject(start).getDay() + 6) % 7));
+    const end = dateObject(start);
+    end.setMonth(end.getMonth() + 1, 0);
+    const last = dateKey(end);
+    const weeks = [];
+    for (let week = first; week <= last; week = offset(week, 7)) {
+      const days = Array.from({ length: 7 }, (_, index) => offset(week, index));
+      const inMonth = day => monthOf(day) === start;
+      const earliest = days.find(inMonth);
+      const latest = days.findLast(inMonth);
+      const visible = holidays.filter(item => item.date <= latest && item.endDate >= earliest);
+      const clipped = visible.map(item => ({ ...item, date: item.date < earliest ? earliest : item.date, endDate: item.endDate > latest ? latest : item.endDate }));
+      const lanes = holidayLanes(days, clipped);
+      const dayButtons = days.map((day, index) => !inMonth(day) ? '<span></span>' :
+        '<button class="planner-day' + (day === calendar.today ? ' current' : '') + '" style="grid-column:' + (index + 1) + '" data-plan-day="' + day + '" aria-label="' + html(formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' })) + '">' + Number(day.slice(-2)) + '</button>').join('');
+      const strips = lanes.flatMap((lane, index) => lane.map(({ item, start, end }) =>
+        '<div class="planner-strip" style="--person:' + member(item.people[0]).color + ';grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (index + 2) + '">' +
+        '<span class="drag-handle" data-drag="' + item.id + '" data-anchor="' + days[start] + '" aria-hidden="true" title="Drag to move">⠿</span>' +
+        '<button type="button" data-holiday="' + item.id + '" title="' + html(item.title) + '">' + html(item.title) + '</button></div>')).join('');
+      weeks.push('<div class="planner-week" data-week="' + week + '" data-month="' + start + '">' + dayButtons + strips + '</div>');
+    }
+    return '<article class="planner-month"><h2>' + html(formatDate(start, { month: 'long' })) + '</h2><div class="planner-weekdays">' +
+      weekdays.map(day => '<span>' + day.slice(0, 1) + '</span>').join('') + '</div>' + weeks.join('') + '</article>';
+  });
+  $('#year-grid').innerHTML = months.join('');
+}
+
+function render() {
+  $('#month-title').textContent = planner ? month.slice(0, 4) : formatDate(month, { month: 'long', year: 'numeric' });
+  $('#month-caption').textContent = planner ? 'Year view' : kiosk ? 'Family wall calendar' : 'Month view';
+  const items = filteredEntries();
+  renderMembers();
+  if (planner) renderPlanner(items.filter(item => item.kind === 'holiday'));
+  else {
+    renderCalendar(items);
+    if (!kiosk) renderAgenda(items);
+  }
+}
+
+async function refresh() {
+  const previousToday = calendar?.today;
+  calendar = await api('/api/calendar');
+  if (!month || (kiosk && previousToday !== calendar.today)) {
+    selected = calendar.today;
+    month = monthOf(selected);
+  }
+  render();
+}
+
+function changeMonth(direction) {
+  const date = dateObject(month);
+  date.setMonth(date.getMonth() + direction * (planner ? 12 : 1));
+  const next = dateKey(date);
+  if (!/^[2-9]\d{3}-/.test(next)) return;
+  month = next;
+  selected = monthOf(calendar.today) === month ? calendar.today : month;
+  render();
+}
+
+function closeButton() {
+  return '<button type="button" data-close class="icon-button close" aria-label="Close">×</button>';
+}
+
+function openEntry(item) {
+  const dialog = $('#entry-dialog');
+  const editing = Boolean(item);
+  const value = item || { kind: planner ? 'holiday' : 'event', title: '', date: selected, endDate: selected, time: '09:00', endTime: '10:00', people: [filter || 'family'], notes: '' };
+  dialog.innerHTML = '<div class="dialog-head"><h2>' + (planner ? editing ? 'Edit holiday' : 'New holiday' : editing ? 'Edit entry' : 'New entry') + '</h2>' + closeButton() + '</div>' +
+    '<form id="entry-form"><fieldset class="segmented"' + (planner ? ' hidden' : '') + '><legend>Entry type</legend>' +
+    Object.entries(kinds).map(([kind, label]) => '<label><input type="radio" name="kind" value="' + kind + '"' + (kind === value.kind ? ' checked' : '') + '><span>' + label + '</span></label>').join('') +
+    '</fieldset><label>Title<input name="title" required maxlength="100" value="' + html(value.title) + '"></label>' +
+    '<div class="form-row"><label>Date<input name="date" type="date" required value="' + value.date + '"></label><label data-kind="holiday">Last day<input name="endDate" type="date" value="' + value.endDate + '"></label></div>' +
+    '<div class="duration-options" data-kind="holiday"><button type="button" class="secondary" data-duration="7">1 week</button><button type="button" class="secondary" data-duration="14">2 weeks</button></div>' +
+    '<div class="form-row" data-kind="event"><label>Starts<input name="time" type="time" value="' + (value.time || '09:00') + '"></label><label>Ends<input name="endTime" type="time" value="' + (value.endTime || '10:00') + '"></label></div>' +
+    '<fieldset class="people-field"><legend>Who is it for?</legend><div>' +
+    calendar.members.map(person => '<label><input type="checkbox" name="people" value="' + person.id + '"' + (value.people.includes(person.id) ? ' checked' : '') + '><span style="--person:' + person.color + '"><i class="entry-dot"></i>' + html(person.name) + '</span></label>').join('') +
+    '</div></fieldset><label>Notes <span class="optional">optional</span><textarea name="notes" maxlength="1000" rows="2">' + html(value.notes) + '</textarea></label>' +
+    '<p class="error" role="alert"></p><div class="dialog-actions">' + (editing ? '<button type="button" id="delete-entry" class="danger">Delete</button>' : '') +
+    '<button type="button" data-close class="secondary cancel">Cancel</button><button class="primary">Save entry</button></div></form>';
+  const form = $('#entry-form');
+  function syncKind() {
+    const kind = form.elements.kind.value;
+    form.querySelectorAll('[data-kind]').forEach(section => {
+      section.hidden = section.dataset.kind !== kind;
+      section.querySelectorAll('input').forEach(input => { input.required = !section.hidden; input.disabled = section.hidden; });
+    });
+    form.elements.endDate.min = form.elements.date.value;
+    if (form.elements.endDate.value < form.elements.date.value) form.elements.endDate.value = form.elements.date.value;
+  }
+  form.querySelectorAll('[data-duration]').forEach(button => button.addEventListener('click', () => {
+    if (form.elements.date.value) form.elements.endDate.value = offset(form.elements.date.value, Number(button.dataset.duration) - 1);
+    else form.elements.date.focus();
+  }));
+  form.addEventListener('change', event => {
+    syncKind();
+    const input = event.target;
+    if (input.name === 'people' && input.checked) {
+      for (const other of form.querySelectorAll('[name="people"]')) {
+        if (other !== input && (input.value === 'family' || other.value === 'family')) other.checked = false;
+      }
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const payload = { ...Object.fromEntries(data), people: data.getAll('people'), completed: value.completed, updatedAt: value.updatedAt };
+    await dialogAction(form, async () => {
+      const saved = await api('/api/entries' + (editing ? '/' + value.id : ''), editing ? 'PUT' : 'POST', payload);
+      month = monthOf(saved.date);
+      selected = saved.date;
+      if (filter && !saved.people.includes(filter) && !(filter !== 'family' && saved.people.includes('family'))) filter = '';
+      dialog.close();
+      await refresh();
+      toast(editing ? 'Entry updated' : 'Entry added');
+    });
+  });
+  $('#delete-entry')?.addEventListener('click', async () => {
+    if (!window.confirm('Delete this entry?')) return;
+    await dialogAction(form, async () => {
+      await api('/api/entries/' + value.id, 'DELETE');
+      dialog.close();
+      await refresh();
+      toast('Entry deleted');
+    });
+  });
+  syncKind();
+  dialog.showModal();
+  form.elements.title.focus();
+}
+
+async function dialogAction(form, action) {
+  const error = form.querySelector('.error');
+  const submit = form.querySelector('button:not([type]), button[type="submit"]');
+  error.textContent = '';
+  if (submit) submit.disabled = true;
+  try { await action(); } catch (failure) { error.textContent = failure.message; if (!form.closest('dialog')?.open) toast(failure.message); }
+  finally { if (submit) submit.disabled = false; }
+}
+
+function renderFamily(person) {
+  const dialog = $('#family-dialog');
+  const used = new Set(calendar.members.filter(item => item.id !== person?.id).map(item => item.color));
+  const free = colors.find(color => !used.has(color));
+  dialog.innerHTML = '<div class="dialog-head"><h2>Family members</h2>' + closeButton() + '</div>' +
+    '<div class="manage-members">' + calendar.members.map(item => '<button type="button" class="manage-member" data-member="' + item.id + '"><span class="avatar" style="--person:' + item.color + '">' + html(initials(item)) + '</span>' + html(item.name) + '<span>Edit</span></button>').join('') + '</div>' +
+    (person || free ? '<form id="member-form"><h3>' + (person ? 'Edit member' : 'Add a member') + '</h3><label>Name<input name="name" required maxlength="28" value="' + html(person?.name) + '"></label>' +
+      '<fieldset class="palette"><legend>Colour</legend><div>' + colors.map((color, index) => '<label><input type="radio" name="color" value="' + color + '" aria-label="' + ['Purple', 'Teal', 'Orange', 'Pink', 'Blue', 'Olive', 'Red', 'Slate'][index] + '"' + (color === (person?.color || free) ? ' checked' : '') + (used.has(color) ? ' disabled' : '') + '><span style="--person:' + color + '"></span></label>').join('') + '</div></fieldset><p class="error" role="alert"></p>' +
+      '<div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' : '<p>All available colours are in use.</p>');
+  dialog.querySelectorAll('[data-member]').forEach(button => button.addEventListener('click', () => renderFamily(member(button.dataset.member))));
+  $('#cancel-member')?.addEventListener('click', () => renderFamily());
+  $('#member-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    await dialogAction(form, async () => {
+      await api('/api/members', person ? 'PUT' : 'POST', { ...Object.fromEntries(new FormData(form)), id: person?.id });
+      await refresh();
+      renderFamily();
+      toast('Family members updated');
+    });
+  });
+}
+
+function renderAccess(issued) {
+  const dialog = $('#access-dialog');
+  const apiUrl = location.origin + '/api/v1/calendar';
+  dialog.innerHTML = '<div class="dialog-head"><h2>Calendar access</h2>' + closeButton() + '</div>' +
+    '<a class="secondary download" href="/calendar.ics">Download calendar (.ics)</a>' +
+    (calendar.demo ? '<p class="help">This is a demo. Use your own hosted instance when connecting a calendar client or assistant.</p>' : '') +
+    (issued ? '<div class="issued"><strong>' + (issued.type === 'feed' ? 'Private subscription URL' : 'Read-only API token') + '</strong>' +
+      (issued.type === 'api' ? '<p>Send the token as a Bearer credential to <code>' + html(apiUrl) + '</code>.</p>' : '<p>Paste this URL into your calendar client’s subscription settings.</p>') +
+      '<div class="copy-row"><input id="issued-value" aria-label="Access credential" readonly value="' + html(issued.value) + '"><button id="copy-access" type="button" class="secondary">Copy</button></div><small>Copy it now. You can revoke it below.</small></div>' : '') +
+    '<form id="access-form"><h3>Create private access</h3><div class="form-row"><label>Type<select name="type"><option value="feed">Calendar feed</option><option value="api">Read-only API</option></select></label>' +
+    '<label>Show entries for<select name="member"><option value="">Everyone</option>' + calendar.members.filter(person => person.id !== 'family').map(person => '<option value="' + person.id + '">' + html(person.name) + '</option>').join('') + '</select></label></div>' +
+    '<label>Name<input name="label" maxlength="60" placeholder="e.g. Fastmail" required></label><p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Create access</button></div></form>' +
+    '<section class="key-section"><h3>Active access</h3>' + (accessKeys.length ? accessKeys.map(key => '<div class="key-row"><div><strong>' + html(key.label) + '</strong><small>' +
+      (key.type === 'feed' ? 'Feed' : 'API') + ' · ' + (key.member ? html(member(key.member).name) + ' + Whole family' : 'Everyone') + '</small></div><button type="button" class="danger" data-revoke="' + key.id + '">Revoke</button></div>').join('') : '<p class="help">No active access keys.</p>') + '</section>';
+  $('#copy-access')?.addEventListener('click', async () => {
+    const input = $('#issued-value');
+    input.select();
+    try { await navigator.clipboard.writeText(input.value); toast('Copied'); } catch { toast('Select and copy the credential.'); }
+  });
+  $('#access-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    await dialogAction(form, async () => {
+      const data = Object.fromEntries(new FormData(form));
+      const { token } = await api('/api/access', 'POST', data);
+      accessKeys = await api('/api/access');
+      renderAccess({ type: data.type, value: data.type === 'feed' ? location.origin + '/feed/' + token + '.ics' : token });
+      $('#issued-value').focus();
+    });
+  });
+  dialog.querySelectorAll('[data-revoke]').forEach(button => button.addEventListener('click', async () => {
+    if (!window.confirm('Revoke this calendar access?')) return;
+    try {
+      await api('/api/access/' + button.dataset.revoke, 'DELETE');
+      accessKeys = await api('/api/access');
+      renderAccess();
+      toast('Access revoked');
+    } catch (error) { toast(error.message); }
+  }));
+}
+
+const yearGrid = $('#year-grid');
+let drag;
+let scrollFrame;
+
+function daysBetween(from, to) {
+  return (Date.parse(to) - Date.parse(from)) / 86_400_000;
+}
+
+function dragTarget(event) {
+  const week = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-week]');
+  if (!week) return null;
+  const rect = week.getBoundingClientRect();
+  const column = Math.min(6, Math.max(0, Math.floor((event.clientX - rect.left) / (rect.width / 7))));
+  const day = offset(week.dataset.week, column);
+  return monthOf(day) === week.dataset.month ? day : null;
+}
+
+function previewDrop(x, y) {
+  const day = dragTarget({ clientX: x, clientY: y });
+  const first = day && offset(day, -drag.position);
+  markDrop(first, first && offset(first, drag.duration));
+}
+
+function scrollWhileDragging() {
+  if (!drag?.moved) return;
+  const { x, y } = drag.cursor;
+  const edge = 65;
+  const amount = y < edge ? -Math.ceil((edge - y) / 4) :
+    y > innerHeight - edge ? Math.ceil((y - innerHeight + edge) / 4) : 0;
+  if (amount) {
+    window.scrollBy(0, amount);
+    previewDrop(x, y);
+  }
+  scrollFrame = requestAnimationFrame(scrollWhileDragging);
+}
+
+function stopDrag() {
+  drag = null;
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame = undefined;
+  markDrop();
+}
+
+function markDrop(first, last) {
+  for (const button of yearGrid.querySelectorAll('[data-plan-day]')) {
+    button.classList.toggle('drop-preview', Boolean(first && button.dataset.planDay >= first && button.dataset.planDay <= last));
+  }
+}
+
+yearGrid.addEventListener('pointerdown', event => {
+  const handle = event.target.closest('[data-drag]');
+  if (!handle || !event.isPrimary || event.button !== 0) return;
+  const item = calendar.entries.find(entry => entry.id === handle.dataset.drag);
+  handle.setPointerCapture(event.pointerId);
+  drag = {
+    item, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+    position: daysBetween(item.date, handle.dataset.anchor),
+    duration: daysBetween(item.date, item.endDate), moved: false
+  };
+});
+
+yearGrid.addEventListener('pointermove', event => {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5 && !drag.moved) return;
+  drag.moved = true;
+  drag.cursor = { x: event.clientX, y: event.clientY };
+  previewDrop(event.clientX, event.clientY);
+  if (scrollFrame === undefined) scrollFrame = requestAnimationFrame(scrollWhileDragging);
+});
+
+yearGrid.addEventListener('pointercancel', event => {
+  if (event.pointerId === drag?.pointer) stopDrag();
+});
+
+yearGrid.addEventListener('pointerup', async event => {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const { item, position, duration, moved } = drag;
+  stopDrag();
+  const day = moved && dragTarget(event);
+  if (!day) return;
+  const date = offset(day, -position);
+  if (date === item.date) return;
+  try {
+    await api('/api/entries/' + item.id, 'PUT', { ...item, date, endDate: offset(date, duration) });
+    await refresh();
+    toast('Holiday moved');
+  } catch (error) { toast(error.message); }
+});
+
+yearGrid.addEventListener('click', event => {
+  const day = event.target.closest('[data-plan-day]');
+  if (day) {
+    selected = day.dataset.planDay;
+    openEntry();
+  }
+  const holiday = event.target.closest('[data-holiday]');
+  if (holiday) openEntry(calendar.entries.find(item => item.id === holiday.dataset.holiday));
+});
+
+$('#prev').onclick = () => changeMonth(-1);
+$('#next').onclick = () => changeMonth(1);
+$('#today').onclick = () => { selected = calendar.today; month = monthOf(selected); render(); };
+$('#new').onclick = () => openEntry();
+$('#members').onclick = event => {
+  const button = event.target.closest('[data-filter]');
+  if (button) { filter = button.dataset.filter; render(); }
+};
+$('#calendar').onclick = event => {
+  if (kiosk) return;
+  const button = event.target.closest('[data-day]');
+  if (!button) return;
+  selected = button.dataset.day;
+  if (button.dataset.entry) {
+    renderAgenda(filteredEntries());
+    openEntry(calendar.entries.find(item => item.id === button.dataset.entry));
+  } else {
+    if (monthOf(selected) !== month) month = monthOf(selected);
+    render();
+  }
+};
+$('#agenda').onclick = event => {
+  const entry = event.target.closest('[data-entry]');
+  if (entry) openEntry(calendar.entries.find(item => item.id === entry.dataset.entry));
+  if (event.target.closest('#add-day')) openEntry();
+};
+$('#agenda').onchange = async event => {
+  const id = event.target.dataset.complete;
+  if (!id) return;
+  const item = calendar.entries.find(entry => entry.id === id);
+  event.target.disabled = true;
+  try {
+    await api('/api/entries/' + id, 'PUT', { ...item, completed: event.target.checked });
+    await refresh();
+  } catch (error) { event.target.checked = item.completed; event.target.disabled = false; toast(error.message); }
+};
+$('#edit-family').onclick = () => { renderFamily(); $('#family-dialog').showModal(); };
+$('#share').onclick = async () => {
+  try { accessKeys = await api('/api/access'); renderAccess(); $('#access-dialog').showModal(); }
+  catch (error) { toast(error.message); }
+};
+$('#sign-out').onclick = async () => {
+  try { await api('/session', 'DELETE'); location.reload(); } catch (error) { toast(error.message); }
+};
+document.addEventListener('click', event => event.target.closest('[data-close]')?.closest('dialog').close());
+$('#login-form').onsubmit = async event => {
+  event.preventDefault();
+  await dialogAction(event.currentTarget, async () => {
+    await api('/session', 'POST', { password: $('#login-form').elements.password.value });
+    $('#login-form').reset();
+    await start();
+  });
+};
+
+async function start() {
+  const session = await api('/session');
+  $('#login').hidden = session.signedIn;
+  $('#app').hidden = !session.signedIn;
+  $('#sign-out').hidden = session.demo || kiosk;
+  if (session.signedIn) await refresh();
+}
+
+start().catch(error => toast(error.message));
+if (kiosk) setInterval(() => {
+  if (calendar) refresh().catch(error => toast(error.message));
+}, 30_000);

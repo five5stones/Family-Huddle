@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f7f3">
+  <title>Family Huddle</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="login" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Family Huddle</div>
+      <h1>Welcome home.</h1>
+      <label>Household password<input type="password" name="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert"></p>
+      <button class="primary">Open calendar</button>
+    </form>
+  </div>
+  <div id="app" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Family Huddle</a>
+      <nav aria-label="Calendar views">
+        <a href="/" class="nav-item active" aria-current="page"><span class="nav-icon calendar-icon" aria-hidden="true"></span> Calendar</a>
+        <a href="/holidays" class="nav-item"><span class="nav-icon" aria-hidden="true">⚑</span> Holiday planner</a>
+        <a href="/kiosk" class="nav-item"><span class="nav-icon screen-icon" aria-hidden="true"></span> Kiosk mode</a>
+        <button id="share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span> Calendar access</button>
+      </nav>
+      <section class="family-sidebar" aria-labelledby="family-heading">
+        <div class="section-heading"><h2 id="family-heading">Family members</h2><button id="edit-family" class="icon-button family-edit" aria-label="Manage family members" title="Manage family members">+</button></div>
+        <div id="members" class="member-list"></div>
+      </section>
+      <div class="sidebar-bottom">
+        <a class="nav-item" href="/calendar.ics"><span class="nav-icon" aria-hidden="true">↓</span> Export calendar</a>
+        <button id="sign-out" class="nav-item" hidden><span class="nav-icon" aria-hidden="true">↪</span> Sign out</button>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div class="topbar-title"><span class="brand-mark compact" aria-hidden="true"></span> <span>Family calendar</span></div>
+        <div class="topbar-actions"><a class="secondary kiosk-exit" href="/">Exit kiosk</a><button id="new" class="primary"><span aria-hidden="true">+</span> New entry</button></div>
+      </header>
+      <div class="workspace">
+        <div class="month-toolbar">
+          <div>
+            <p id="month-caption" class="month-caption"></p>
+            <h1 id="month-title"></h1>
+          </div>
+          <div class="month-actions">
+            <div class="month-arrows"><button id="prev" class="icon-button" aria-label="Previous month">‹</button><button id="next" class="icon-button" aria-label="Next month">›</button></div>
+            <button id="today" class="secondary">Today</button>
+          </div>
+        </div>
+        <section id="planner" aria-labelledby="month-title" hidden>
+          <p class="planner-instructions">Select a date to add a holiday. Drag a strip by its handle to move it.</p>
+          <div id="year-grid" class="year-grid"></div>
+        </section>
+        <div class="calendar-layout">
+          <section class="calendar-region" aria-labelledby="month-title">
+            <div id="calendar" class="calendar"></div>
+            <div class="legend" aria-label="Calendar entry types">
+              <span><i class="legend-dot"></i> Event</span>
+              <span><i class="legend-check"></i> Reminder</span>
+              <span><i class="legend-strip"></i> Holiday</span>
+            </div>
+          </section>
+          <aside id="agenda" class="agenda" aria-label="Selected day"></aside>
+        </div>
+      </div>
+    </main>
+  </div>
+  <dialog id="entry-dialog"></dialog>
+  <dialog id="family-dialog"></dialog>
+  <dialog id="access-dialog"></dialog>
+  <p id="notice" class="toast" role="status" hidden></p>
+</body>
+</html>
