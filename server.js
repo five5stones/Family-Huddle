@@ -8,6 +8,7 @@ import { acceptedStep, newSecret } from './two-factor.js';
 import { palette } from './public/colors.js';
 import { makeHousehold } from './household.js';
 import { receiptOCR } from './receipt-ocr.js';
+import { parseCalendarImport } from './calendar-import.js';
 import { expandEntries, occurrenceDate, recurrenceIndex, repeatOptions } from './public/recurrence.js';
 
 const demo = process.argv.includes('--demo');
@@ -30,6 +31,9 @@ db.exec(`
   PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS imported_entries (
+    source_key TEXT PRIMARY KEY, entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS access_keys (
@@ -354,13 +358,13 @@ async function twoFactorSettings(request, response, path, method, user) {
   throw new RequestError(404, 'Page not found.');
 }
 
-async function jsonBody(request) {
+async function jsonBody(request, maximum = 32000) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new RequestError(415, 'Send JSON.');
   let body = '';
   request.setEncoding('utf8');
   for await (const part of request) {
     body += part;
-    if (body.length > 32_000) throw new RequestError(413, 'Request too large.');
+    if (body.length > maximum) throw new RequestError(413, 'Request too large.');
   }
   try {
     const parsed = JSON.parse(body);
@@ -378,6 +382,73 @@ function respond(response, body, status = 200, type = 'application/json; charset
 
 const household = makeHousehold(db, demo, today);
 const handleOCR = receiptOCR(db, demo);
+const findImport = db.prepare('SELECT 1 FROM imported_entries WHERE source_key = ?');
+const rememberImport = db.prepare('INSERT INTO imported_entries VALUES (?, ?)');
+
+function calendarImport(body, commit) {
+  if (typeof body.text !== 'string' || Buffer.byteLength(body.text) > 1024 * 1024) {
+    throw new RequestError(413, 'Choose an iCalendar file up to 1 MB.');
+  }
+  const people = [body.member || 'family'];
+  if (!members().some(person => person.id === people[0])) throw new RequestError(400, 'Choose a family member.');
+  let parsed;
+  try { parsed = parseCalendarImport(body.text, timezone); }
+  catch (error) { throw new RequestError(400, error.message); }
+  if (commit && (!Array.isArray(body.selected) || !body.selected.length || body.selected.length > 2000 ||
+    body.selected.some(key => typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)))) {
+    throw new RequestError(400, 'Select at least one event from the preview.');
+  }
+  const selected = new Set(body.selected);
+  const ownBirthdays = new Set(household.birthdays().map(item => item.id));
+  const seen = new Set();
+  const ready = [];
+  let duplicates = 0;
+  let imported = 0;
+  if (commit) db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const candidate of parsed.candidates) {
+      if (commit && !selected.has(candidate.key)) continue;
+      if (seen.has(candidate.key) || findImport.get(candidate.key) ||
+        candidate.sourceId && (selectEntry.get(candidate.sourceId) || ownBirthdays.has(candidate.sourceId))) {
+        duplicates++;
+        continue;
+      }
+      const id = randomUUID();
+      let record;
+      try {
+        const value = validateEntry({ ...candidate.value, people }, id);
+        const repeat = validateRepeat(candidate.repeat, value);
+        const exceptions = Object.create(null);
+        record = seriesRecord(value, repeat, exceptions);
+        for (const [date, override] of Object.entries(candidate.exceptions)) {
+          if (!repeat || recurrenceIndex(record, date) < 0) throw new RequestError(400, 'An exception uses an unsupported date or repeat pattern.');
+          const exception = override && validateEntry({ ...override, people }, id);
+          if (exception?.kind === 'holiday') throw new RequestError(400, 'This series has an unsupported multi-day exception.');
+          exceptions[date] = exception;
+        }
+      } catch (error) {
+        if (!error.status) throw error;
+        parsed.skipped.push({ title: candidate.value.title, reason: error.message });
+        continue;
+      }
+      seen.add(candidate.key);
+      if (commit) {
+        putEntry.run(id, JSON.stringify(record));
+        rememberImport.run(candidate.key, id);
+        imported++;
+      } else {
+        ready.push({ key: candidate.key, title: record.title, date: record.date, endDate: record.endDate, time: record.time, endTime: record.endTime,
+          repeat: record.repeat?.frequency || '', defaultDuration: candidate.value.defaultDuration });
+      }
+    }
+    if (commit) db.exec('COMMIT');
+  } catch (error) {
+    if (commit) db.exec('ROLLBACK');
+    throw error;
+  }
+  return { ready, duplicates, skipped: parsed.skipped, imported };
+}
+
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
@@ -516,6 +587,11 @@ async function handle(request, response) {
   }
   if (path === '/api/household' || path.startsWith('/api/household/')) {
     return household.handle(path, method, request, response, jsonBody, respond, user, url.searchParams);
+  }
+  if (['/api/calendar/import/preview', '/api/calendar/import'].includes(path) && method === 'POST') {
+    if (user.role !== 'owner') throw new RequestError(403, 'Only the household owner can import an entire calendar.');
+    const body = await jsonBody(request, 2 * 1024 * 1024);
+    return respond(response, calendarImport(body, path === '/api/calendar/import'));
   }
   if (path === '/api/calendar' && method === 'GET') {
     return respond(response, { timezone, today: today(), members: members(), entries: entries(), birthdays: household.birthdays(), demo });

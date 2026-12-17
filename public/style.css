@@ -398,3 +398,13 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 #lists-dialog details[open] > summary { margin-bottom: 6px; }
 #lists-dialog .dialog-actions { position: sticky; bottom: -18px; z-index: 1; background: #fff; padding: 8px 0; flex-wrap: wrap; }
 [data-insight] { white-space: pre-wrap; }
+.calendar-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.import-select-all, .import-entries label { display: flex; align-items: flex-start; gap: 8px; }
+.import-select-all input, .import-entries input { margin-top: 2px; accent-color: var(--accent); }
+.import-entries { list-style: none; padding: 0; margin: 0; max-height: 34dvh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.import-entries li { padding: 8px; }
+.import-entries li + li { border-top: 1px solid var(--line); }
+.import-entries small { display: block; color: var(--muted); margin-top: 3px; }
+.import-skipped { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.import-skipped summary { cursor: pointer; }
+.import-skipped ul { max-height: 22dvh; overflow: auto; }

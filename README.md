@@ -50,6 +50,10 @@ Open **Lists** from the sidebar or mobile tab.
 
 ## Calendar clients and assistants
 
+The household owner can choose **Import calendar** beside **Export calendar**, or under **More** on mobile. Upload an iCalendar `.ics` file of up to 1 MB and 2,000 events. The review shows importable entries, duplicates, and reasons for any skipped entries. Choose which entries to import and their family assignment, then confirm. Import takes a snapshot from the file. Repeat imports skip entries already imported.
+
+Import handles all-day dates, single-day timed events, and supported repeat schedules in the household’s time zone. Multiple all-day dates appear as a holiday strip. The review flags overnight events, unsupported recurrences and time zones, and timed event series from a different time zone. A timed event without an end time gets a 30-minute slot where possible and is labelled in the review.
+
 **Calendar access** lets you download a calendar snapshot or create a revocable credential. The optional person scope includes entries for that person and whole-family entries. Credentials are shown once. Create a new credential if one is lost.
 
 - **Private feed**. Paste the generated HTTPS URL into the subscribing app's calendar settings. The client decides when it refreshes. The feed publishes reminders and holidays as free, all-day calendar entries. A standalone, reachable deployment is needed for outside services like Fastmail or IONOS to reach the feed. This is a one-way subscription.

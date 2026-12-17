@@ -506,11 +506,83 @@ async function openSecurity() {
   } catch (error) { toast(error.message); }
 }
 
+function openCalendarImport() {
+  const dialog = $('#import-dialog');
+  dialog.innerHTML = '<div class="dialog-head"><h2 id="import-title">Import calendar</h2>' + closeButton() + '</div>' +
+    '<form><label>Calendar file<input name="calendarFile" type="file" accept=".ics,text/calendar" required></label>' +
+    '<p class="help">Choose an .ics file up to 1 MB. You can review the entries before adding them.</p>' +
+    '<p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Preview import</button></div></form>';
+  const form = dialog.querySelector('form');
+  form.onsubmit = event => {
+    event.preventDefault();
+    dialogAction(form, async () => {
+      const file = form.elements.calendarFile.files[0];
+      if (!file || file.size > 1024 * 1024) throw new Error('Choose an .ics file up to 1 MB.');
+      const text = await file.text();
+      const result = await api('/api/calendar/import/preview', 'POST', { text });
+      if (dialog.open && dialog.contains(form)) renderImportPreview(text, result);
+    });
+  };
+  if (!dialog.open) dialog.showModal();
+}
+
+function renderImportPreview(text, result) {
+  const dialog = $('#import-dialog');
+  const summary = message => '<p class="help">' + message + '</p>';
+  const skipped = result.skipped.length ? '<details class="import-skipped"><summary>' + result.skipped.length +
+    (result.skipped.length === 1 ? ' entry skipped' : ' entries skipped') + ' · see why</summary><ul>' + result.skipped.slice(0, 100).map(item =>
+      '<li><strong>' + html(item.title) + '</strong> · ' + html(item.reason) + '</li>').join('') +
+    (result.skipped.length > 100 ? '<li>Showing the first 100 skipped entries.</li>' : '') + '</ul></details>' : '';
+  const count = result.ready.length;
+  dialog.innerHTML = '<div class="dialog-head"><h2 id="import-title">Review calendar import</h2>' + closeButton() + '</div>' +
+    summary(count ? count + ' ' + (count === 1 ? 'entry' : 'entries') + ' ready to import.' : 'There are no new supported entries in this file.') +
+    (result.duplicates ? summary(result.duplicates + ' ' + (result.duplicates === 1 ? 'duplicate skipped.' : 'duplicates skipped.')) : '') + skipped +
+    '<form>' + (count ? '<label>Assign entries to<select name="member" aria-label="Assign entries to">' + calendar.members.map(person =>
+      '<option value="' + person.id + '">' + html(person.name) + '</option>').join('') + '</select></label>' +
+      '<label class="import-select-all"><input type="checkbox" name="selectAll" checked> Select all</label>' +
+      '<ul class="import-entries">' + result.ready.map(item => {
+        const dateFormat = { day: 'numeric', month: 'short', year: 'numeric' };
+        const date = formatDate(item.date, dateFormat) + (item.date !== item.endDate ? ' – ' + formatDate(item.endDate, dateFormat) : '');
+        const time = item.time ? ' · ' + item.time + '–' + item.endTime : ' · All day';
+        return '<li><label><input type="checkbox" name="entry" value="' + item.key + '" checked><span><strong>' + html(item.title) +
+          '</strong><small>' + html(date + time) + (item.repeat ? ' · ' + html(repeatOptions[item.repeat]) : '') +
+          (item.defaultDuration ? ' · 30-minute default' : '') + '</small></span></label></li>';
+      }).join('') + '</ul>' : '') +
+    '<p class="error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-import-back>Choose another file</button>' +
+    (count ? '<button class="primary" data-import-submit>Import ' + count + (count === 1 ? ' entry' : ' entries') + '</button>' : '') + '</div></form>';
+  const form = dialog.querySelector('form');
+  form.querySelector('[data-import-back]').onclick = openCalendarImport;
+  if (!count) return;
+  const boxes = [...form.querySelectorAll('[name=entry]')];
+  const submit = form.querySelector('[data-import-submit]');
+  const selectAll = form.elements.selectAll;
+  form.onchange = event => {
+    if (event.target === selectAll) for (const box of boxes) box.checked = selectAll.checked;
+    const selected = boxes.filter(box => box.checked).length;
+    selectAll.checked = selected === boxes.length;
+    selectAll.indeterminate = selected > 0 && selected < boxes.length;
+    submit.disabled = selected === 0;
+    submit.textContent = 'Import ' + selected + (selected === 1 ? ' entry' : ' entries');
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    dialogAction(form, async () => {
+      const result = await api('/api/calendar/import', 'POST', {
+        text, member: form.elements.member.value, selected: boxes.filter(box => box.checked).map(box => box.value)
+      });
+      dialog.close();
+      await refresh();
+      toast(result.imported ? 'Imported ' + result.imported + (result.imported === 1 ? ' calendar entry' : ' calendar entries') +
+        (result.duplicates ? ' · ' + result.duplicates + ' already imported' : '') : 'These entries have already been imported.');
+    });
+  };
+}
+
 function renderAccess(issued) {
   const dialog = $('#access-dialog');
   const apiUrl = location.origin + '/api/v1/calendar';
   dialog.innerHTML = '<div class="dialog-head"><h2>Calendar access</h2>' + closeButton() + '</div>' +
-    '<a class="secondary download" href="/calendar.ics">Download calendar (.ics)</a>' +
+    '<div class="calendar-transfer"><button type="button" id="access-import" class="secondary">Import calendar</button> <a class="secondary download" href="/calendar.ics">Download calendar (.ics)</a></div>' +
     (calendar.demo ? '<p class="help">This is a demo. Use your own hosted instance when connecting a calendar client or assistant.</p>' : '') +
     (issued ? '<div class="issued"><strong>' + (issued.type === 'feed' ? 'Private subscription URL' : 'Read-only API token') + '</strong>' +
       (issued.type === 'api' ? '<p>Send the token as a Bearer credential to <code>' + html(apiUrl) + '</code>.</p>' : '<p>Paste this URL into your calendar client’s subscription settings.</p>') +
@@ -520,6 +592,7 @@ function renderAccess(issued) {
     '<label>Name<input name="label" maxlength="60" placeholder="e.g. Fastmail" required></label><p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Create access</button></div></form>' +
     '<section class="key-section"><h3>Active access</h3>' + (accessKeys.length ? accessKeys.map(key => '<div class="key-row"><div><strong>' + html(key.label) + '</strong><small>' +
       (key.type === 'feed' ? 'Feed' : 'API') + ' · ' + (key.member ? html(member(key.member).name) + ' + Whole family' : 'Everyone') + '</small></div><button type="button" class="danger" data-revoke="' + key.id + '">Revoke</button></div>').join('') : '<p class="help">No active access keys.</p>') + '</section>';
+  $('#access-import').onclick = () => { dialog.close(); openCalendarImport(); };
   $('#copy-access')?.addEventListener('click', async () => {
     const input = $('#issued-value');
     input.select();
@@ -680,6 +753,8 @@ applyLayout();
 mobileLayout.addEventListener('change', applyLayout);
 $('#show-family').onclick = () => $('#filter-dialog').showModal();
 $('#show-menu').onclick = () => $('#menu-dialog').showModal();
+$('#import-calendar').onclick = openCalendarImport;
+$('#mobile-import').onclick = () => { $('#menu-dialog').close(); openCalendarImport(); };
 $('#mobile-share').onclick = () => {
   $('#menu-dialog').close();
   $('#share').click();
@@ -789,6 +864,8 @@ async function start() {
   $('#edit-family').hidden = !owner;
   $('#share').hidden = !owner;
   $('#mobile-share').hidden = !owner;
+  $('#import-calendar').hidden = !owner;
+  $('#mobile-import').hidden = !owner;
   for (const selector of ['#sign-out', '#mobile-sign-out', '#security', '#mobile-security']) {
     $(selector).hidden = session.demo || kiosk || !session.signedIn;
   }

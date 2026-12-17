@@ -35,6 +35,7 @@
         <div id="members" class="member-list"></div>
       </section>
       <div class="sidebar-bottom">
+        <button id="import-calendar" class="nav-item" hidden><span class="nav-icon" aria-hidden="true">↑</span> Import calendar</button>
         <a class="nav-item" href="/calendar.ics"><span class="nav-icon" aria-hidden="true">↓</span> Export calendar</a>
         <button id="security" class="nav-item" hidden>Account security</button>
         <button id="sign-out" class="nav-item" hidden><span class="nav-icon" aria-hidden="true">↪</span> Sign out</button>
@@ -93,6 +94,7 @@
       <a class="nav-item" href="/holidays"><span class="nav-icon" aria-hidden="true">⚑</span>Holiday planner</a>
       <a class="nav-item" href="/kiosk"><span class="nav-icon screen-icon" aria-hidden="true"></span>Kiosk mode</a>
       <button id="mobile-share" class="nav-item"><span class="nav-icon link-icon" aria-hidden="true"></span>Calendar access</button>
+      <button id="mobile-import" class="nav-item" hidden><span class="nav-icon" aria-hidden="true">↑</span>Import calendar</button>
       <a class="nav-item" href="/calendar.ics"><span class="nav-icon" aria-hidden="true">↓</span>Export calendar</a>
       <button id="mobile-security" class="nav-item" hidden>Account security</button>
       <button id="mobile-sign-out" class="nav-item" hidden>Sign out</button>
@@ -104,6 +106,7 @@
   <dialog id="entry-dialog"></dialog>
   <dialog id="family-dialog"></dialog>
   <dialog id="access-dialog"></dialog>
+  <dialog id="import-dialog" aria-labelledby="import-title"></dialog>
   <p id="notice" class="toast" role="status" hidden></p>
 </body>
 </html>

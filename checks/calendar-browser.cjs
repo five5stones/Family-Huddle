@@ -67,7 +67,36 @@ async function checkWidth(page) {
     await page.locator('.agenda-entry').filter({ hasText: 'Recurring browser check' }).waitFor();
     await page.locator('.agenda-entry').filter({ hasText: 'Recurring browser check' }).click();
     assert.equal(await page.locator('#entry-form [name=scope]').inputValue(), 'one');
-    console.log('Calendar width and recurrence browser checks passed.');
+    await page.locator('#entry-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 760 });
+    const text = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:browser-import-test', 'DTSTART;VALUE=DATE:' + data.today.replaceAll('-', ''),
+      'SUMMARY:Imported browser check', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:browser-import-unsupported', 'DTSTART;VALUE=DATE:' + data.today.replaceAll('-', ''),
+      'SUMMARY:Complex repeat', 'RRULE:FREQ=MINUTELY', 'END:VEVENT', 'END:VCALENDAR'
+    ].join('\r\n');
+    const beginImport = async () => {
+      await page.locator('.mobile-nav').getByRole('button', { name: 'More' }).click();
+      await page.locator('#menu-dialog').getByRole('button', { name: 'Import calendar' }).click();
+      const importDialog = page.locator('#import-dialog');
+      await importDialog.getByLabel('Calendar file').setInputFiles({
+        name: 'browser-check.ics', mimeType: 'text/calendar', buffer: Buffer.from(text)
+      });
+      await importDialog.getByRole('button', { name: 'Preview import' }).click();
+      await importDialog.getByRole('heading', { name: 'Review calendar import' }).waitFor();
+      return importDialog;
+    };
+    const review = await beginImport();
+    await review.getByText('1 entry skipped · see why').click();
+    await review.getByText('This event uses an unsupported repeat interval.').waitFor();
+    assert.equal(await page.locator('#calendar').getByText('Imported browser check').count(), 0);
+    await review.getByRole('button', { name: 'Import 1 entry' }).click();
+    await page.locator('#calendar').getByText('Imported browser check').first().waitFor();
+    const duplicate = await beginImport();
+    await duplicate.getByText('1 duplicate skipped.').waitFor();
+    assert.equal(await duplicate.getByRole('button', { name: /Import \d+ entr/ }).count(), 0);
+    console.log('Calendar width, recurrence and mobile import browser checks passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   server.kill();

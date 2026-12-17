@@ -311,3 +311,59 @@ test('repeat frequencies honour short months, leap days and inclusive ending dat
   assert.deepEqual(dates('2028-02-29', 'annually', { count: 2 }), ['2028-02-29', '2029-02-28']);
   assert.deepEqual(dates('2026-01-30', 'monthly', { count: 3, pattern: 'weekday' }), ['2026-01-30', '2026-02-27', '2026-03-27']);
 });
+
+test('calendar import previews and selects events, preserves supported repeats, and skips duplicates', { timeout: 15000 }, async t => {
+  const base = await startPrivateServer(t);
+  const signIn = async (username, password) => {
+    const response = await fetch(base + '/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+  const cookie = await signIn('owner', 'integration-test-password');
+  const app = (path, method = 'GET', body, session = cookie) => fetch(base + path, {
+    method, headers: { Cookie: session, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const calendar = async () => (await (await app('/api/calendar')).json()).entries;
+  const person = await (await app('/api/members', 'POST', { name: 'Sam', color: '#c31a83' })).json();
+  const text = [
+    'BEGIN:VCALENDAR','VERSION:2.0',
+    'BEGIN:VEVENT','UID:summer-1','DTSTART:20260716T110000Z','DTEND:20260716T120000Z','SUMMARY:Trip\\, out',
+    'DESCRIPTION:One\\nTwo','LOCATION:Town Hall','END:VEVENT',
+    'BEGIN:VEVENT','UID:summer-break','DTSTART;VALUE=DATE:20260717','DTEND;VALUE=DATE:20260720','SUMMARY:Summer break','END:VEVENT',
+    'BEGIN:VEVENT','UID:practice','DTSTART;TZID=GMT Standard Time:20260717T143000','DTEND;TZID=GMT Standard Time:20260717T150000',
+    'RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=FR','EXDATE;TZID=Europe/London:20260724T143000','SUMMARY:Weekly','  practice','END:VEVENT',
+    'BEGIN:VEVENT','UID:practice','RECURRENCE-ID;TZID=Europe/London:20260731T143000','DTSTART;TZID=Europe/London:20260801T143000',
+    'DTEND;TZID=Europe/London:20260801T150000','SUMMARY:Rescheduled practice','END:VEVENT',
+    'BEGIN:VEVENT','UID:unsupported','DTSTART;VALUE=DATE:20260720','RRULE:FREQ=WEEKLY;BYDAY=MO,TU','SUMMARY:Unsupported repeat','END:VEVENT',
+    'END:VCALENDAR',''
+  ].join('\r\n');
+  const preview = await (await app('/api/calendar/import/preview', 'POST', { text })).json();
+  assert.equal(preview.ready.length, 3);
+  assert.equal(preview.skipped.length, 1);
+  assert.equal(preview.ready[0].time, '12:00');
+  assert.equal(preview.ready[1].endDate, '2026-07-19');
+  assert.equal(preview.ready[2].title, 'Weekly practice');
+  assert.equal(preview.ready[2].repeat, 'weekly');
+  assert.deepEqual(await calendar(), []);
+
+  await app('/api/members/' + person.id + '/login', 'PUT', { username: 'sam', password: 'a-family-member-passphrase' });
+  assert.equal((await app('/api/calendar/import/preview', 'POST', { text }, await signIn('sam', 'a-family-member-passphrase'))).status, 403);
+  const body = { text, selected: preview.ready.slice(1).map(item => item.key), member: person.id };
+  assert.equal((await (await app('/api/calendar/import', 'POST', body)).json()).imported, 2);
+  assert.equal((await (await app('/api/calendar/import', 'POST', body)).json()).duplicates, 2);
+  const records = await calendar();
+  assert.equal(records.length, 2);
+  assert.ok(records.every(item => item.people[0] === person.id));
+  const series = records.find(item => item.repeat);
+  assert.equal(series.exceptions['2026-07-24'], null);
+  assert.equal(series.exceptions['2026-07-31'].date, '2026-08-01');
+  const next = await (await app('/api/calendar/import/preview', 'POST', { text })).json();
+  assert.equal(next.ready.length, 1);
+  assert.equal(next.duplicates, 2);
+  const ownExport = await (await app('/calendar.ics')).text();
+  const ownPreview = await (await app('/api/calendar/import/preview', 'POST', { text: ownExport })).json();
+  assert.deepEqual(ownPreview.ready, []);
+});
