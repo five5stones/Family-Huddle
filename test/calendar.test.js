@@ -367,3 +367,50 @@ test('calendar import previews and selects events, preserves supported repeats, 
   const ownPreview = await (await app('/api/calendar/import/preview', 'POST', { text: ownExport })).json();
   assert.deepEqual(ownPreview.ready, []);
 });
+
+test('catalogue products survive list deletion and trolley ticks have a stable 12-hour window', { timeout: 15000 }, async t => {
+  const { trolleyExpiry } = await import('../public/shopping.js');
+  const base = await startPrivateServer(t);
+  const credentials = await fetch(base + '/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'integration-test-password' })
+  });
+  const cookie = credentials.headers.get('set-cookie').split(';')[0];
+  const app = async (path, method = 'GET', body) => {
+    const response = await fetch(base + '/api/household' + path, {
+      method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const makeList = name => app('/lists', 'POST', { kind: 'shopping', name });
+  const source = '/lists/' + (await makeList('Source')).id;
+  const destination = '/lists/' + (await makeList('Destination')).id;
+  const created = await app(source + '/rows', 'POST', { name: 'Oat milk', packSize: '1 litre', offers: [
+    { store: 'Tesco', aisle: '4', url: 'https://example.com/oat-milk', price: 180 }
+  ] });
+  await app(source, 'DELETE');
+  const catalogue = await app('');
+  assert.ok(catalogue.products.some(product => product.id === created.productId && product.size === '1 litre'));
+  const added = await app(destination + '/rows', 'POST', { productId: created.productId });
+  assert.equal(added.name, 'Oat milk');
+  assert.equal(added.checked, false);
+  assert.notEqual(added.id, created.id);
+  assert.deepEqual(added.offers, created.offers);
+  const duplicate = await app(destination + '/rows', 'POST', { productId: created.productId });
+  assert.equal(duplicate.id, added.id);
+  assert.equal(duplicate.alreadyOnList, true);
+
+  const endpoint = destination + '/rows/' + added.id;
+  const ticked = await app(endpoint, 'PATCH', { checked: true });
+  assert.equal(trolleyExpiry(ticked) - Date.parse(ticked.checkedAt), 12 * 60 * 60 * 1000);
+  assert.equal((await app(endpoint, 'PATCH', { checked: true })).checkedAt, ticked.checkedAt);
+  const edited = await app(endpoint, 'PUT', { ...ticked, quantity: '2 cartons' });
+  assert.equal(edited.checkedAt, ticked.checkedAt);
+  const restored = await app(destination + '/rows', 'POST', { productId: created.productId });
+  assert.equal(restored.id, added.id);
+  assert.equal(restored.checked, false);
+  assert.equal(trolleyExpiry(restored), Infinity);
+  assert.equal(restored.quantity, '2 cartons');
+});

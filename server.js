@@ -455,6 +455,7 @@ const assets = new Map([
   ['/holidays', ['index.html', 'text/html; charset=utf-8']],
   ['/lists', ['index.html', 'text/html; charset=utf-8']],
   ['/lists.js', ['lists.js', 'text/javascript; charset=utf-8']],
+  ['/shopping.js', ['shopping.js', 'text/javascript; charset=utf-8']],
   ['/recurrence.js', ['recurrence.js', 'text/javascript; charset=utf-8']],
   ['/birthdays.js', ['birthdays.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],

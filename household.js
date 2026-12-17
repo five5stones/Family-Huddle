@@ -75,6 +75,7 @@ export function makeHousehold(db, demo, today) {
   const getList = db.prepare('SELECT * FROM household_lists WHERE id = ?');
   const putList = db.prepare('INSERT INTO household_lists VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name');
   const rows = db.prepare('SELECT id, list_id, payload FROM household_rows ORDER BY rowid');
+  const listRows = db.prepare('SELECT payload FROM household_rows WHERE list_id = ? ORDER BY rowid DESC');
   const getRow = db.prepare('SELECT payload FROM household_rows WHERE id = ? AND list_id = ?');
   const putRow = db.prepare('INSERT INTO household_rows VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload');
   const birthdays = () => selectBirthdays.all().map(row => JSON.parse(row.payload));
@@ -157,7 +158,7 @@ export function makeHousehold(db, demo, today) {
       const reply = value => send(response, value);
       if (path === '/api/household' && method === 'GET') {
         const grouped = Map.groupBy(rows.all(), row => row.list_id);
-        return reply({ birthdays: birthdays(), canManageStores: user.role === 'owner', stores: book.activeStores(), products: book.products(), aliases: book.aliases(),
+        return reply({ serverTime: Date.now(), birthdays: birthdays(), canManageStores: user.role === 'owner', stores: book.activeStores(), products: book.products(), aliases: book.aliases(),
           lists: lists.all().map(list => ({ ...list, annual: isAnnual(list.id), rows: (grouped.get(list.id) || []).map(row => JSON.parse(row.payload)) })) });
       }
       const storeRoute = path.match(/^\/api\/household\/stores(?:\/([\w-]+))?$/);
@@ -248,7 +249,7 @@ export function makeHousehold(db, demo, today) {
             } else {
               const name = required(line?.newName, 96, 'a new product name');
               const itemId = randomUUID();
-              value = { id: itemId, name, quantity: '', checked: true, offers: [],
+              value = { id: itemId, name, quantity: '', checked: true, checkedAt: new Date().toISOString(), offers: [],
                 productId: book.attachProduct(null, { packSize: line.packSize }, name, itemId) };
             }
             const nextPrice = price(line.price);
@@ -293,6 +294,10 @@ export function makeHousehold(db, demo, today) {
             value.version = randomUUID();
             insertRow(value.id, listId, value);
           }
+          for (const value of updated) {
+            const offer = value.offers.find(offer => offer.store === store.name);
+            if (offer && !book.productOffers(value.productId).some(item => item.store === store.name)) book.rememberOffers(value.productId, [offer]);
+          }
           return { count: receiptLines.length, receiptId };
         }));
       }
@@ -317,8 +322,11 @@ export function makeHousehold(db, demo, today) {
           return reply({});
         }
         if (rowId && method === 'PATCH') {
-          if (list.kind === 'shopping' && typeof body.checked === 'boolean') previous.checked = body.checked;
-          else if (list.kind === 'cards' && (isAnnual(id) ? integer(body.year, 1900, 9999) : body.year === 0) && typeof body.sent === 'boolean') {
+          if (list.kind === 'shopping' && typeof body.checked === 'boolean') {
+            if (body.checked && !previous.checked) previous.checkedAt = new Date().toISOString();
+            if (!body.checked) delete previous.checkedAt;
+            previous.checked = body.checked;
+          } else if (list.kind === 'cards' && (isAnnual(id) ? integer(body.year, 1900, 9999) : body.year === 0) && typeof body.sent === 'boolean') {
             previous.sent = previous.sent.filter(year => year !== body.year);
             if (body.sent) previous.sent.push(body.year);
           } else invalid('Choose a valid checklist status.');
@@ -341,6 +349,31 @@ export function makeHousehold(db, demo, today) {
           }
           return reply({ count: names.length });
         }
+        if (!rowId && method === 'POST' && list.kind === 'shopping' && !body.name && typeof body.productId === 'string') {
+          return reply(transaction(() => {
+            const product = book.product(body.productId);
+            if (!product) invalid('Product not found.', 404);
+            const items = listRows.all(id).map(row => JSON.parse(row.payload)).filter(item => item.productId === product.id);
+            const active = items.find(item => !item.checked);
+            if (active) return { ...active, alreadyOnList: true };
+            const previous = items[0];
+            const offers = previous?.offers ?? book.productOffers(product.id);
+            if (body.store) {
+              const chosen = book.activeStores().find(shop => !shop.archived && shop.name === body.store);
+              if (!chosen) invalid('Choose an active store.');
+              if (!offers.some(offer => offer.store === chosen.name)) {
+                if (offers.length === 12) offers.pop();
+                offers.push({ store: chosen.name, aisle: body.aisle, price: null, url: '' });
+              }
+            }
+            const value = { id: previous?.id || randomUUID(), productId: product.id, name: product.name,
+              quantity: previous?.quantity || '', offers: offersFor(offers), checked: false, version: randomUUID() };
+            const savedStores = new Set(book.productOffers(product.id).map(item => item.store));
+            book.rememberOffers(product.id, value.offers.filter(offer => !savedStores.has(offer.store)));
+            insertRow(value.id, id, value);
+            return value;
+          }));
+        }
         if ((!rowId && method === 'POST') || (rowId && method === 'PUT')) {
           const name = required(body.name, 96, 'a name');
           const value = { id: rowId || randomUUID(), name };
@@ -361,7 +394,12 @@ export function makeHousehold(db, demo, today) {
                   offer.price = book.latestPrice(value.productId, store.id);
                 }
               }
-              Object.assign(value, { quantity, checked: previous?.checked || false, offers, version: randomUUID() });
+              Object.assign(value, { quantity, checked: previous?.checked || false, checkedAt: previous?.checkedAt, offers, version: randomUUID() });
+              const editedOffers = offers.filter(offer => {
+                const earlier = previous?.offers.find(item => item.store === offer.store);
+                return !earlier || earlier.aisle !== offer.aisle || earlier.url !== offer.url || previous.productId !== value.productId;
+              });
+              book.rememberOffers(value.productId, editedOffers);
               insertRow(value.id, id, value);
             });
           } else {

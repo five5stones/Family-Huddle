@@ -1,4 +1,5 @@
 import { birthdayOccurrence } from './birthdays.js';
+import { trolleyExpiry } from './shopping.js';
 
 const views = { shopping: 'Shopping', birthdays: 'Birthdays', cards: 'Cards & Invite Lists', reports: 'Prices' };
 const priceTypes = { unknown: 'Unknown', regular: 'Regular', promotion: 'Promotion', loyalty: 'Loyalty' };
@@ -40,6 +41,12 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
   let historyProduct = '';
   let period = 'custom';
   let reportExternal = false;
+  let productQuery = '';
+  let expiryTimer;
+  let clockOffset = 0;
+  let adding = false;
+  const collapsedTrolleys = new Set();
+  const shoppingTime = () => Date.now() + clockOffset;
 
   function modal(title, body) {
     dialog.innerHTML = '<div class="dialog-head"><h2 id="lists-dialog-title">' + html(title) + '</h2>' + closeButton() + '</div>' + body;
@@ -54,6 +61,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
 
   async function load() {
     data = await api(endpoints);
+    clockOffset = Number.isFinite(data.serverTime) ? data.serverTime - Date.now() : 0;
     if (view === 'reports') {
       const [summary, scan] = await Promise.all([api(endpoints + '/reports?' + new URLSearchParams(reportFilters)),
         api(endpoints + '/ocr/config').catch(() => ({}))]);
@@ -209,9 +217,74 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
       }).join('') + '</ul>' : '<p class="list-empty">Add an extended family member or friend to see their birthday each year.</p>');
   }
 
-  function filteredRows(list) {
+  function searchProducts(query) {
+    const words = compareText(query).split(' ').filter(Boolean);
+    return data.products.filter(product => {
+      const match = compareText(product.name + ' ' + product.size);
+      return words.every(word => match.includes(word));
+    });
+  }
+
+  function productMatches(query, browse = false) {
+    if (!browse && !query.trim()) return '';
+    const results = searchProducts(query);
+    if (!results.length) return '<p class="catalogue-empty">' + (browse ? 'No matching products.' : 'No match in the catalogue. Add this as a new item.') + '</p>';
+    const limit = browse ? 100 : 6;
+    return '<ul class="catalogue-results">' + results.slice(0, limit).map(product =>
+      '<li><button type="button" class="catalogue-result" data-product-add="' + product.id + '"><span><strong>' +
+      html(product.name) + '</strong>' + (product.size ? '<small>' + html(product.size) + '</small>' : '') + '</span><span class="catalogue-add">Add</span></button></li>'
+    ).join('') + '</ul>' + (results.length > limit ? '<p class="catalogue-empty">' + (browse ? 'Refine your search to see more results.' : 'Open Products to see more matches.') + '</p>' : '');
+  }
+
+  function showProducts(list) {
+    modal('Products', '<p class="help">Add to ' + html(list.name) + '</p><label class="catalogue-search">Search products<input type="search" aria-label="Search products" maxlength="96" placeholder="Product name or pack size" value="' +
+      html(productQuery) + '"></label><div class="catalogue-browser" data-browse-matches>' + productMatches(productQuery, true) + '</div>');
+    const input = dialog.querySelector('input');
+    const result = dialog.querySelector('[data-browse-matches]');
+    input.oninput = () => { result.innerHTML = productMatches(input.value, true); };
+    result.onclick = event => {
+      const button = event.target.closest('[data-product-add]');
+      if (!button) return;
+      addShoppingProduct(list, { productId: button.dataset.productAdd }, button, true);
+    };
+    input.focus();
+  }
+
+  async function addShoppingProduct(list, body, button, fromBrowser = false) {
+    if (!list || adding) return;
+    adding = true;
+    button.disabled = true;
+    try {
+      const chosenStore = storeOptions(list).find(([key]) => key === store)?.[1];
+      const result = await api(rowURL(list), 'POST', body.productId ? { ...body, store: chosenStore, aisle: aisle === 'unassigned' ? '' : aisle } :
+        { ...body, offers: chosenStore ? [{ store: chosenStore, aisle: aisle === 'unassigned' ? '' : aisle }] : [] });
+      const hasOffers = result.offers?.length;
+      const chosenOffer = result.offers?.find(offer => offer.store === chosenStore);
+      if (store && hasOffers && !chosenOffer) store = aisle = '';
+      else if (aisle && (chosenOffer?.aisle || 'unassigned') !== aisle) aisle = '';
+      productQuery = '';
+      if (fromBrowser && dialog.open) dialog.close();
+      await load();
+      page.querySelector('[data-quick-add] input')?.focus({ preventScroll: true });
+      toast(result.alreadyOnList ? result.name + ' is already on this list.' : result.name + ' added');
+    } catch (error) { toast(error.message); }
+    finally { adding = false; button.disabled = false; }
+  }
+
+  function scheduleShoppingExpiry(list) {
+    clearTimeout(expiryTimer);
+    if (!list || list.kind !== 'shopping') return;
+    const time = shoppingTime();
+    const next = list.rows.reduce((first, item) => {
+      const expiry = trolleyExpiry(item);
+      return expiry > time ? Math.min(first, expiry) : first;
+    }, Infinity);
+    if (Number.isFinite(next)) expiryTimer = setTimeout(render, Math.max(10, next - time + 10));
+  }
+
+  function filteredRows(rows) {
     const matchingOffer = row => row.offers.find(offer => offer.store.toLowerCase() === store);
-    return list.rows.filter(row => (!store || !row.offers.length || matchingOffer(row)) && (!aisle || (matchingOffer(row)?.aisle || 'unassigned') === aisle))
+    return rows.filter(row => (!store || !row.offers.length || matchingOffer(row)) && (!aisle || (matchingOffer(row)?.aisle || 'unassigned') === aisle))
       .sort((a, b) => store ? natural.compare(matchingOffer(a)?.aisle || '\uffff', matchingOffer(b)?.aisle || '\uffff') || natural.compare(a.name, b.name) : natural.compare(a.name, b.name));
   }
 
@@ -221,10 +294,12 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
 
   function shoppingMarkup(list) {
     const available = storeOptions(list);
-    const aisles = [...new Set(list.rows.flatMap(row => row.offers.filter(offer => offer.store.toLowerCase() === store && offer.aisle).map(offer => offer.aisle)))].sort(natural.compare);
+    const active = list.rows.filter(row => trolleyExpiry(row) > shoppingTime());
+    const aisles = [...new Set(active.flatMap(row => row.offers.filter(offer => offer.store.toLowerCase() === store && offer.aisle).map(offer => offer.aisle)))].sort(natural.compare);
     if (aisle !== 'unassigned' && !aisles.includes(aisle)) aisle = '';
     if (store && !available.some(([key]) => key === store)) store = '';
-    const filtered = filteredRows(list);
+    const filtered = filteredRows(active);
+    const trolley = filtered.filter(row => row.checked);
     return '<div class="list-controls shopping-controls"><label>Store<select data-filter-store aria-label="Store"><option value="">All stores</option>' +
       available.map(([key, name]) => '<option value="' + html(key) + '"' + (store === key ? ' selected' : '') + '>' + html(name) + '</option>').join('') + '</select></label>' +
       '<label>Aisle<select data-filter-aisle aria-label="Aisle"' + (store ? '' : ' disabled') + '><option value="">All aisles</option>' +
@@ -232,14 +307,18 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
       '<option value="unassigned"' + (aisle === 'unassigned' ? ' selected' : '') + '>No aisle</option></select></label>' +
       '<button class="secondary" data-action="receipt">Enter receipt</button></div>' +
       '<form class="quick-add" data-quick-add>' +
-      '<input name="name" aria-label="Shopping item" required maxlength="96" placeholder="Add an item…"><button class="primary">Add item</button></form>' +
-      (filtered.length ? '<p class="swipe-help">Swipe right to tick off, left for details.</p>' + shoppingSection('To buy', filtered.filter(row => !row.checked)) + shoppingSection('In the trolley', filtered.filter(row => row.checked)) :
-        '<p class="list-empty">' + (list.rows.length ? 'No items match these filters.' : 'Your shopping list is empty.') + '</p>');
+      '<input name="name" type="search" autocomplete="off" aria-label="Shopping item" required maxlength="96" placeholder="Search or add an item…" value="' + html(productQuery) + '">' +
+      '<button class="primary">Add item</button><button type="button" class="secondary" data-action="products">Products</button></form>' +
+      '<div data-catalogue-matches aria-live="polite">' + productMatches(productQuery) + '</div>' +
+      (filtered.length ? '<p class="swipe-help">Swipe right to tick off, left for details.</p>' + shoppingSection('To buy', filtered.filter(row => !row.checked)) +
+        (trolley.length ? '<details class="trolley" data-trolley="' + list.id + '"' + (collapsedTrolleys.has(list.id) ? '' : ' open') + '><summary>In the trolley <span>' +
+          trolley.length + '</span></summary>' + shoppingSection('', trolley) + '</details>' : '') :
+        '<p class="list-empty">' + (active.length ? 'No items match these filters.' : 'Your shopping list is empty.') + '</p>');
   }
 
   function shoppingSection(title, items) {
     if (!items.length) return '';
-    return '<h2 class="list-section-label">' + title + ' <span>' + items.length + '</span></h2><ul class="huddle-list">' +
+    return (title ? '<h2 class="list-section-label">' + title + ' <span>' + items.length + '</span></h2>' : '') + '<ul class="huddle-list">' +
       items.map(item => {
         const offers = store ? item.offers.filter(offer => offer.store.toLowerCase() === store) : item.offers;
         const showOffers = offers.map(offer => '<span>' +
@@ -272,6 +351,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
   }
 
   function render() {
+    const focused = document.activeElement?.matches('[data-quick-add] input');
     const lists = data.lists.filter(list => list.kind === view);
     if (!lists.some(list => list.id === selected)) selected = lists[0]?.id || '';
     const list = activeList();
@@ -288,6 +368,14 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
         (!card && data.canManageStores ? '<button class="secondary" data-action="stores">Manage stores</button><button class="secondary" data-action="ocr-settings">Scan settings</button>' : '') + '</div>' +
         (list ? card ? cardsMarkup(list) : shoppingMarkup(list) :
           '<p class="list-empty">' + (card ? 'Create a group for a school class, workplace, or another circle.' : 'Create a shopping list to share with your household.') + '</p>')) + '</div>';
+    const trolley = page.querySelector('[data-trolley]');
+    trolley?.addEventListener('toggle', () => {
+      if (!trolley.isConnected) return;
+      if (trolley.open) collapsedTrolleys.delete(list.id);
+      else collapsedTrolleys.add(list.id);
+    });
+    scheduleShoppingExpiry(list);
+    if (focused) page.querySelector('[data-quick-add] input')?.focus({ preventScroll: true });
   }
 
   function editBirthday(value) {
@@ -558,7 +646,11 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     try {
       await api(rowURL(list, id), 'PATCH', list.kind === 'shopping' ? { checked } : { year: list.annual ? year : 0, sent: checked });
       await load();
-      if (input) page.querySelector('[data-check="' + id + '"]')?.focus({ preventScroll: true });
+      if (input) {
+        const updated = page.querySelector('[data-check="' + id + '"]');
+        const closed = updated?.closest('details:not([open])');
+        (closed ? closed.querySelector('summary') : updated)?.focus({ preventScroll: true });
+      }
     } catch (error) {
       if (input) input.checked = !checked;
       toast(error.message);
@@ -570,7 +662,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     if (tab) {
       view = tab.dataset.view;
       history.replaceState(null, '', '/lists?view=' + view);
-      selected = store = aisle = '';
+      selected = store = aisle = productQuery = '';
       if (view === 'reports') load().then(() => page.querySelector('[data-view="reports"]').focus({ preventScroll: true })).catch(error => toast(error.message));
       else { render(); page.querySelector('[data-view="' + view + '"]').focus({ preventScroll: true }); }
       return;
@@ -587,6 +679,8 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
       return;
     }
     const list = activeList();
+    const product = event.target.closest('[data-product-add]');
+    if (product) { addShoppingProduct(list, { productId: product.dataset.productAdd }, product); return; }
     const row = list?.rows.find(row => row.id === event.target.closest('[data-row]')?.dataset.row);
     if (row) (list.kind === 'shopping' ? editShopping : editCard)(list, row);
     switch (event.target.closest('[data-action]')?.dataset.action) {
@@ -595,6 +689,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
       case 'edit-list': editList(list); break;
       case 'item': editCard(list); break;
       case 'receipt': enterReceipt(list); break;
+      case 'products': showProducts(list); break;
       case 'stores': manageStores(); break;
       case 'basket': editBasket(); break;
       case 'ocr-settings': scanSettings(); break;
@@ -647,7 +742,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     if (input.matches('[data-history-product]')) historyProduct = input.value;
     else if (input.matches('[data-select-list]')) {
       selected = input.value;
-      store = aisle = '';
+      store = aisle = productQuery = '';
     } else if (input.matches('[data-filter-store]')) {
       store = input.value;
       aisle = '';
@@ -678,17 +773,18 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     }
     if (!form.matches('[data-quick-add]')) return;
     event.preventDefault();
-    const list = activeList();
-    const submit = form.querySelector('button');
-    submit.disabled = true;
-    try {
-      const chosenStore = storeOptions(list).find(([key]) => key === store)?.[1];
-      await api(rowURL(list), 'POST', { name: form.elements.name.value,
-        offers: chosenStore ? [{ store: chosenStore, aisle: aisle === 'unassigned' ? '' : aisle }] : [] });
-      await load();
-      page.querySelector('[data-quick-add] input').focus();
-    } catch (error) { toast(error.message); }
-    finally { submit.disabled = false; }
+    const name = form.elements.name.value.trim();
+    if (!name) return;
+    const query = compareText(name);
+    const matches = data.products.filter(product => compareText(product.name) === query || compareText(product.name + ' ' + product.size) === query);
+    if (matches.length > 1) { showProducts(activeList()); return; }
+    await addShoppingProduct(activeList(), matches.length ? { productId: matches[0].id } : { name }, form.querySelector('button'));
+  };
+
+  page.oninput = event => {
+    if (!event.target.matches('[data-quick-add] input')) return;
+    productQuery = event.target.value;
+    page.querySelector('[data-catalogue-matches]').innerHTML = productMatches(productQuery);
   };
 
   page.onpointerdown = event => {

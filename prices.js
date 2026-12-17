@@ -18,6 +18,11 @@ export function priceBook(db, today) {
       id TEXT PRIMARY KEY, name TEXT NOT NULL, size TEXT NOT NULL DEFAULT '',
       amount INTEGER, unit TEXT
     );
+    CREATE TABLE IF NOT EXISTS catalogue_offers (
+      product_id TEXT NOT NULL REFERENCES products(id), store_id TEXT NOT NULL REFERENCES stores(id),
+      aisle TEXT NOT NULL, url TEXT NOT NULL, price INTEGER,
+      PRIMARY KEY (product_id, store_id)
+    );
     CREATE TABLE IF NOT EXISTS receipts (
       id TEXT PRIMARY KEY, store_id TEXT NOT NULL REFERENCES stores(id), purchased_on TEXT NOT NULL,
       total INTEGER, image_hash TEXT, lines TEXT NOT NULL
@@ -44,6 +49,14 @@ export function priceBook(db, today) {
   const products = db.prepare('SELECT * FROM products ORDER BY name COLLATE NOCASE');
   const putProduct = db.prepare('INSERT INTO products VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, size = excluded.size, amount = excluded.amount, unit = excluded.unit');
   const latestPrice = db.prepare('SELECT price FROM price_observations WHERE product_id = ? AND store_id = ? ORDER BY purchased_on DESC, rowid DESC LIMIT 1');
+  const saveOffer = db.prepare(`
+    INSERT INTO catalogue_offers (product_id, store_id, aisle, url, price) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(product_id, store_id) DO UPDATE SET aisle = excluded.aisle, url = excluded.url, price = excluded.price
+  `);
+  const selectOffers = db.prepare(`
+    SELECT stores.id AS store_id, stores.name AS store, aisle, url, price FROM catalogue_offers
+    JOIN stores ON stores.id = store_id WHERE product_id = ? AND archived = 0 ORDER BY stores.name COLLATE NOCASE
+  `);
   const insertPrice = db.prepare('INSERT INTO price_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const putReceipt = db.prepare('INSERT INTO receipts VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET store_id = excluded.store_id, purchased_on = excluded.purchased_on, total = excluded.total, image_hash = excluded.image_hash, lines = excluded.lines');
   const observations = db.prepare(`
@@ -67,6 +80,13 @@ export function priceBook(db, today) {
     return storeById.get(id);
   }
 
+  function rememberOffers(productId, offers) {
+    for (const offer of offers) {
+      const shop = getStore.get(storeKey(offer.store));
+      if (shop) saveOffer.run(productId, shop.id, offer.aisle, offer.url, offer.price);
+    }
+  }
+
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!db.prepare("SELECT 1 FROM settings WHERE key = 'shopping_catalogue_v1'").get()) {
@@ -81,6 +101,18 @@ export function priceBook(db, today) {
         updateRow.run(JSON.stringify(item), item.id);
       }
       db.prepare("INSERT INTO settings VALUES ('shopping_catalogue_v1', '1')").run();
+    }
+    if (!db.prepare("SELECT 1 FROM settings WHERE key = 'shopping_catalogue_v2'").get()) {
+      const checkedAt = new Date().toISOString();
+      for (const row of shoppingRows.all()) {
+        const item = JSON.parse(row.payload);
+        rememberOffers(item.productId, item.offers);
+        if (item.checked && !item.checkedAt) {
+          item.checkedAt = checkedAt;
+          updateRow.run(JSON.stringify(item), item.id);
+        }
+      }
+      db.prepare("INSERT INTO settings VALUES ('shopping_catalogue_v2', '1')").run();
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -204,7 +236,10 @@ export function priceBook(db, today) {
 
   return {
     activeStores: () => stores.all(), products: () => products.all(),
-    ensureStore, attachProduct, observe, saveReceipt, reports, purchaseDate,
+    ensureStore, attachProduct, observe, saveReceipt, reports, purchaseDate, rememberOffers,
+    product: id => productById.get(id),
+    productOffers: id => selectOffers.all(id).map(({ store_id, ...offer }) =>
+      ({ ...offer, price: latestPrice.get(id, store_id)?.price ?? offer.price })),
     latestPrice: (product, store) => latestPrice.get(product, store)?.price,
     receipt: id => db.prepare('SELECT * FROM receipts WHERE id = ?').get(id),
     aliases: () => db.prepare('SELECT stores.name AS store, description, product_id FROM receipt_aliases JOIN stores ON stores.id = store_id').all(),
@@ -225,7 +260,7 @@ export function priceBook(db, today) {
       if (id && !previous) fail('Store not found.', 404);
       if (method === 'DELETE') {
         if (shoppingRows.all().some(row => JSON.parse(row.payload).offers.some(offer => storeKey(offer.store) === previous.name_key)) ||
-          db.prepare('SELECT 1 FROM receipts WHERE store_id = ?').get(id) || db.prepare('SELECT 1 FROM price_observations WHERE store_id = ?').get(id)) {
+          db.prepare('SELECT 1 FROM catalogue_offers WHERE store_id = ?').get(id) || db.prepare('SELECT 1 FROM receipts WHERE store_id = ?').get(id) || db.prepare('SELECT 1 FROM price_observations WHERE store_id = ?').get(id)) {
           fail('This store has shopping items, receipts or prices. Archive it to keep its history.', 409);
         }
         db.prepare('DELETE FROM stores WHERE id = ?').run(id);
