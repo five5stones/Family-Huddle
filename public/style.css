@@ -202,6 +202,7 @@ legend { font-size: 12px; font-weight: 650; margin-bottom: 5px; }
     flex: 1;
     flex-direction: column;
   }
+  body:not(.kiosk) .calendar-layout { align-items: stretch; }
   body:not(.kiosk) .workspace { width: 100%; max-width: none; padding: env(safe-area-inset-top) 0 0; }
   body:not(.kiosk) .month-toolbar { align-items: center; margin: 0; padding: 6px 9px; min-height: 50px; background: #fff; }
   .month-toolbar h1 { font-size: clamp(19px, 5.6vw, 28px); }
@@ -385,3 +386,15 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 @media (pointer: coarse) {
   .swipe-help { display: block; margin: -4px 0 0; color: var(--muted); font-size: 11px; }
 }
+.report-scroll { overflow-x: auto; }
+.price-table { width: 100%; border-collapse: collapse; background: #fff; font-size: 13px; }
+.price-table th, .price-table td { border-bottom: 1px solid var(--line); padding: 8px; text-align: left; vertical-align: top; }
+.price-table small { display: block; color: var(--muted); font-size: 11px; }
+.price-up { color: #a62836; font-weight: 700; }
+.price-down { color: #00684f; font-weight: 700; }
+.price-bar { display: block; margin-top: 5px; width: var(--bar); height: 6px; border-radius: 3px; background: var(--accent); }
+.report-note { margin: 0; }
+.receipt-line summary, #lists-dialog summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 650; }
+#lists-dialog details[open] > summary { margin-bottom: 6px; }
+#lists-dialog .dialog-actions { position: sticky; bottom: -18px; z-index: 1; background: #fff; padding: 8px 0; flex-wrap: wrap; }
+[data-insight] { white-space: pre-wrap; }

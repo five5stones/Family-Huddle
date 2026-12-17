@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { birthdayOccurrence } from './public/birthdays.js';
+import { priceBook } from './prices.js';
 
 function invalid(message, status = 400) {
   throw Object.assign(new Error(message), { status });
@@ -59,6 +60,9 @@ export function makeHousehold(db, demo, today) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS birthdays (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS household_lists (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS card_list_options (
+      list_id TEXT PRIMARY KEY REFERENCES household_lists(id) ON DELETE CASCADE, annual INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS household_rows (
       id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES household_lists(id) ON DELETE CASCADE,
       payload TEXT NOT NULL
@@ -114,8 +118,25 @@ export function makeHousehold(db, demo, today) {
     }
   }
 
+  const book = priceBook(db, today);
+  const cardPolicy = db.prepare('SELECT annual FROM card_list_options WHERE list_id = ?');
+  const saveCardPolicy = db.prepare('INSERT INTO card_list_options VALUES (?, ?) ON CONFLICT(list_id) DO UPDATE SET annual = excluded.annual');
+  const isAnnual = id => cardPolicy.get(id)?.annual !== 0;
+
+  function transaction(action) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = action();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   return {
-    birthdays,
+    birthdays, getReport: book.reports,
     birthdaySeries(year) {
       return birthdays().map(birthday => calendarBirthday(birthday, year)).filter(Boolean);
     },
@@ -132,11 +153,23 @@ export function makeHousehold(db, demo, today) {
       }
       return result;
     },
-    async handle(path, method, request, response, read, send) {
+    async handle(path, method, request, response, read, send, user, query) {
       const reply = value => send(response, value);
       if (path === '/api/household' && method === 'GET') {
         const grouped = Map.groupBy(rows.all(), row => row.list_id);
-        return reply({ birthdays: birthdays(), lists: lists.all().map(list => ({ ...list, rows: (grouped.get(list.id) || []).map(row => JSON.parse(row.payload)) })) });
+        return reply({ birthdays: birthdays(), canManageStores: user.role === 'owner', stores: book.activeStores(), products: book.products(), aliases: book.aliases(),
+          lists: lists.all().map(list => ({ ...list, annual: isAnnual(list.id), rows: (grouped.get(list.id) || []).map(row => JSON.parse(row.payload)) })) });
+      }
+      const storeRoute = path.match(/^\/api\/household\/stores(?:\/([\w-]+))?$/);
+      if (storeRoute && ['PUT', 'POST', 'DELETE'].includes(method)) {
+        if (user.role !== 'owner') invalid('Only the household owner manages the store catalogue.', 403);
+        if (!storeRoute[1] && method !== 'POST' || storeRoute[1] && method === 'POST') invalid('Store not found.', 404);
+        return reply(book.manageStore(storeRoute[1], method === 'DELETE' ? null : await read(request), method));
+      }
+      if (path === '/api/household/reports' && method === 'GET') return reply(book.reports(query));
+      if (path === '/api/household/basket' && method === 'PUT') {
+        book.replaceBasket((await read(request)).items);
+        return reply({});
       }
 
       const birthdayPath = path.match(/^\/api\/household\/birthdays(?:\/([\w-]+))?$/);
@@ -171,11 +204,14 @@ export function makeHousehold(db, demo, today) {
         if (!['shopping', 'cards'].includes(body.kind)) invalid('Choose shopping or Christmas cards.');
         const id = randomUUID();
         const name = required(body.name, 64, 'a list name');
-        putList.run(id, body.kind, name);
+        transaction(() => {
+          putList.run(id, body.kind, name);
+          if (body.kind === 'cards') saveCardPolicy.run(id, body.annual === false ? 0 : 1);
+        });
         return reply({ id, name });
       }
 
-      const route = path.match(/^\/api\/household\/lists\/([\w-]+)(?:\/(rows|receipt)(?:\/([\w-]+))?)?$/);
+      const route = path.match(/^\/api\/household\/lists\/([\w-]+)(?:\/(rows|receipt|reset)(?:\/([\w-]+))?)?$/);
       if (!route) invalid('Page not found.', 404);
       const [, id, section, rowId] = route;
       const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await read(request) : null;
@@ -183,38 +219,94 @@ export function makeHousehold(db, demo, today) {
       if (!list) invalid('List not found.', 404);
       if (!section && method === 'PUT') {
         const name = required(body.name, 64, 'a list name');
-        putList.run(id, list.kind, name);
+        transaction(() => {
+          putList.run(id, list.kind, name);
+          if (list.kind === 'cards' && typeof body.annual === 'boolean') saveCardPolicy.run(id, body.annual ? 1 : 0);
+        });
         return reply({ id, name });
       }
       if (!section && method === 'DELETE') {
         db.prepare('DELETE FROM household_lists WHERE id = ?').run(id);
         return reply({});
       }
-      if (section === 'receipt' && !rowId && method === 'POST' && list.kind === 'shopping') {
-        const store = required(body.store, 36, 'a store name');
-        if (!Array.isArray(body.prices) || !body.prices.length || body.prices.length > 100) invalid('Review between 1 and 100 receipt lines.');
-        if (new Set(body.prices.map(line => line?.id)).size !== body.prices.length) invalid('Choose each shopping item only once.');
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          for (const line of body.prices) {
-            if (typeof line?.id !== 'string') invalid('Choose an item for every price.');
-            const row = getRow.get(line.id, id);
-            if (!row) invalid('An item was removed. Reload the shopping list and review the receipt again.', 409);
-            const value = JSON.parse(row.payload);
-            const offer = value.offers.find(offer => offer.store.toLowerCase() === store.toLowerCase());
+      if (section === 'receipt' && ['POST', 'PUT'].includes(method) && list.kind === 'shopping') {
+        if (rowId && method !== 'PUT' || !rowId && method !== 'POST') invalid('Receipt not found.', 404);
+        return reply(transaction(() => {
+          const previous = rowId ? book.receipt(rowId) : null;
+          if (rowId && !previous) invalid('Receipt not found.', 404);
+          const store = book.ensureStore(body.store, Boolean(previous));
+          if (!Array.isArray(body.prices) || !body.prices.length || body.prices.length > 100) invalid('Review between 1 and 100 receipt lines.');
+          if (new Set(body.prices.map(line => line?.id || (line?.newName || '') + ':' + (line?.packSize || ''))).size !== body.prices.length) invalid('Choose each shopping item only once.');
+          const updated = [];
+          const receiptLines = body.prices.map(line => {
+            let value;
+            if (line?.id) {
+              if (typeof line.id !== 'string') invalid('Choose an item for every price.');
+              const row = getRow.get(line.id, id);
+              if (!row) invalid('An item was removed. Reload the shopping list and review the receipt again.', 409);
+              value = JSON.parse(row.payload);
+            } else {
+              const name = required(line?.newName, 96, 'a new product name');
+              const itemId = randomUUID();
+              value = { id: itemId, name, quantity: '', checked: true, offers: [],
+                productId: book.attachProduct(null, { packSize: line.packSize }, name, itemId) };
+            }
             const nextPrice = price(line.price);
-            if (offer) offer.price = nextPrice;
-            else value.offers.push({ store, price: nextPrice, aisle: '', url: '' });
+            const offer = value.offers.find(offer => offer.store.toLowerCase() === store.name.toLowerCase());
+            if (!offer) value.offers.push({ store: store.name, price: nextPrice, aisle: '', url: '' });
             value.offers = offersFor(value.offers);
-            value.version = randomUUID();
-            insertRow(value.id, id, value);
+            updated.push(value);
+            return {
+              rowId: value.id, listId: id, productId: value.productId, price: nextPrice,
+              type: line.type || 'unknown', description: label(line.description || value.name, 240).slice(0, 240),
+              quantity: integer(line.quantity, 1, 1000) ? line.quantity : null,
+              packSize: label(line.packSize, 60).slice(0, 60),
+              lineTotal: integer(line.lineTotal, 0, 10000000) ? line.lineTotal : null,
+              discount: integer(line.discount, 0, 10000000) ? line.discount : null
+            };
+          });
+          const receiptId = book.saveReceipt(store, body.purchasedOn ?? today(), body.total ?? null, receiptLines,
+            body.imageHash || previous?.image_hash || null, rowId, body.allowDuplicate === true);
+          const affected = new Map(updated.map(value => [value.id, { value, listId: id }]));
+          for (const old of previous ? JSON.parse(previous.lines) : []) {
+            if (affected.has(old.rowId)) continue;
+            const source = getRow.get(old.rowId, old.listId);
+            if (source) affected.set(old.rowId, { value: JSON.parse(source.payload), listId: old.listId });
           }
-          db.exec('COMMIT');
-        } catch (error) {
-          db.exec('ROLLBACK');
-          throw error;
-        }
-        return reply({ count: body.prices.length });
+          const products = new Set([...affected.values()].map(({ value }) => value.productId));
+          const names = new Map(book.activeStores().map(shop => [shop.name, shop.id]));
+          for (const row of rows.all()) {
+            if (affected.has(row.id)) continue;
+            const value = JSON.parse(row.payload);
+            if (products.has(value.productId) && value.offers?.some(offer => {
+              const storeId = names.get(offer.store);
+              return storeId === store.id || storeId === previous?.store_id;
+            })) affected.set(value.id, { value, listId: row.list_id });
+          }
+          for (const { value, listId } of affected.values()) {
+            for (const offer of value.offers) {
+              const storeId = names.get(offer.store);
+              if (storeId === store.id || storeId === previous?.store_id) {
+                offer.price = book.latestPrice(value.productId, storeId) ?? null;
+              }
+            }
+            value.version = randomUUID();
+            insertRow(value.id, listId, value);
+          }
+          return { count: receiptLines.length, receiptId };
+        }));
+      }
+      if (section === 'reset' && method === 'POST' && list.kind === 'cards') {
+        const year = isAnnual(id) ? body.year : 0;
+        if (isAnnual(id) && !integer(year, 1900, 9999)) invalid('Choose a valid checklist year.');
+        return reply(transaction(() => {
+          for (const row of rows.all().filter(row => row.list_id === id)) {
+            const value = JSON.parse(row.payload);
+            value.sent = value.sent.filter(item => item !== year);
+            insertRow(row.id, id, value);
+          }
+          return {};
+        }));
       }
       if (section === 'rows') {
         const row = rowId ? getRow.get(rowId, id) : null;
@@ -226,7 +318,7 @@ export function makeHousehold(db, demo, today) {
         }
         if (rowId && method === 'PATCH') {
           if (list.kind === 'shopping' && typeof body.checked === 'boolean') previous.checked = body.checked;
-          else if (list.kind === 'cards' && integer(body.year, 1900, 9999) && typeof body.sent === 'boolean') {
+          else if (list.kind === 'cards' && (isAnnual(id) ? integer(body.year, 1900, 9999) : body.year === 0) && typeof body.sent === 'boolean') {
             previous.sent = previous.sent.filter(year => year !== body.year);
             if (body.sent) previous.sent.push(body.year);
           } else invalid('Choose a valid checklist status.');
@@ -256,9 +348,27 @@ export function makeHousehold(db, demo, today) {
             const quantity = label(body.quantity, 32);
             if (quantity.length > 32) invalid('Keep quantities to 32 characters.');
             if (previous && previous.version !== body.version) invalid('This item changed. Reload the list and try again.', 409);
-            Object.assign(value, { quantity, checked: previous?.checked || false, offers: offersFor(body.offers), version: randomUUID() });
-          } else value.sent = previous?.sent || [];
-          insertRow(value.id, id, value);
+            const offers = offersFor(body.offers);
+            transaction(() => {
+              value.productId = book.attachProduct(previous, body, name, value.id);
+              for (const offer of offers) {
+                const earlier = previous?.offers.find(item => item.store.toLowerCase() === offer.store.toLowerCase());
+                const changed = !earlier || earlier.price !== offer.price || previous.productId !== value.productId;
+                const store = book.ensureStore(offer.store, Boolean(earlier && !changed));
+                offer.store = store.name;
+                if (changed && offer.price !== null) {
+                  book.observe(value.productId, store, body.priceDate ?? today(), offer.price, body.priceType || 'unknown', 'manual');
+                  offer.price = book.latestPrice(value.productId, store.id);
+                }
+              }
+              Object.assign(value, { quantity, checked: previous?.checked || false, offers, version: randomUUID() });
+              insertRow(value.id, id, value);
+            });
+          } else {
+            value.sent = previous?.sent || [];
+            value.notes = label(body.notes, 1000).slice(0, 1000);
+            insertRow(value.id, id, value);
+          }
           return reply(value);
         }
       }

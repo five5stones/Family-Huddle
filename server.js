@@ -3,10 +3,12 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { addDays, dateKey, toICalendar, validDate } from './calendar.js';
+import { addDays, calendarSeries, dateKey, toICalendar, validDate } from './calendar.js';
 import { acceptedStep, newSecret } from './two-factor.js';
 import { palette } from './public/colors.js';
 import { makeHousehold } from './household.js';
+import { receiptOCR } from './receipt-ocr.js';
+import { expandEntries, occurrenceDate, recurrenceIndex, repeatOptions } from './public/recurrence.js';
 
 const demo = process.argv.includes('--demo');
 const password = process.env.HUDDLE_PASSWORD;
@@ -151,14 +153,15 @@ function validateEntry(body, id) {
   }
   const endDate = kind === 'holiday' ? body.endDate : date;
   if (!validDate(endDate) || endDate < date) throw new RequestError(400, 'Choose an end date on or after the start date.');
-  const time = kind === 'event' ? body.time : '';
-  const endTime = kind === 'event' ? body.endTime : '';
+  const timed = kind === 'event' && body.allDay !== true;
+  const time = timed ? body.time : '';
+  const endTime = timed ? body.endTime : '';
   const validTime = value => {
     if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return false;
     const local = new Date(date + 'T' + value);
     return local.getHours() * 60 + local.getMinutes() === Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
   };
-  if (kind === 'event' && (!validTime(time) || !validTime(endTime) || endTime <= time)) {
+  if (timed && (!validTime(time) || !validTime(endTime) || endTime <= time)) {
     throw new RequestError(400, 'Choose valid local times with the finish after the start.');
   }
   const known = new Set(members().map(member => member.id));
@@ -167,7 +170,69 @@ function validateEntry(body, id) {
   }
   const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
   if (notes.length > 1000) throw new RequestError(400, 'Keep notes to 1,000 characters.');
-  return { id, kind, title, date, endDate, time, endTime, people: people.includes('family') ? ['family'] : [...new Set(people)], notes, completed: kind === 'reminder' && body.completed === true, updatedAt: now() };
+  return { id, kind, title, date, endDate, time, endTime, allDay: kind === 'event' && !timed, people: people.includes('family') ? ['family'] : [...new Set(people)], notes, completed: kind === 'reminder' && body.completed === true, updatedAt: now() };
+}
+
+function validateRepeat(input, event) {
+  if (!input || input.frequency === '') return null;
+  const { frequency, pattern, until, count } = input;
+  if (event.kind === 'holiday' || !Object.hasOwn(repeatOptions, frequency) ||
+    (until && (!validDate(until) || until < event.date)) ||
+    (count != null && (!Number.isInteger(count) || count < 1 || count > 10000)) || (until && count)) {
+    throw new RequestError(400, 'Choose a valid repeat schedule and end.');
+  }
+  return { frequency, pattern: ['monthly', 'quarterly', 'semiannual', 'annually'].includes(frequency) && pattern === 'weekday' ? 'weekday' : 'date', until: until || '', count: count || null };
+}
+
+function seriesRecord(value, repeat, exceptions = {}) {
+  return repeat ? { ...value, repeat, exceptions, completed: false } : value;
+}
+
+function seriesMutation(previous, date, body, deleting) {
+  const index = recurrenceIndex(previous, date);
+  if (index < 0 || !['one', 'future', 'all'].includes(body.scope)) throw new RequestError(400, 'Choose an existing occurrence and editing scope.');
+  const exceptions = previous.exceptions || {};
+  const write = value => putEntry.run(value.id, JSON.stringify(value));
+  const erase = () => db.prepare('DELETE FROM entries WHERE id = ?').run(previous.id);
+  if (body.scope === 'one') {
+    const value = deleting ? null : validateEntry(body, previous.id);
+    if (value?.kind === 'holiday') throw new RequestError(400, 'Use an event or reminder for a recurring occurrence.');
+    write({ ...previous, updatedAt: now(), exceptions: { ...exceptions, [date]: value } });
+    return value;
+  }
+  const split = body.scope === 'future' && index > 0;
+  if (deleting) {
+    if (split) write({ ...previous, updatedAt: now(), repeat: { ...previous.repeat, until: '', count: index }, exceptions: Object.fromEntries(Object.entries(exceptions).filter(([key]) => key < date)) });
+    else erase();
+    return null;
+  }
+  const after = validateEntry(body, split ? randomUUID() : previous.id);
+  if (body.scope === 'all') {
+    const visibleDate = exceptions[date]?.date || date;
+    const shift = (Date.parse(after.date) - Date.parse(visibleDate)) / 86400000;
+    after.date = addDays(previous.date, shift);
+    after.endDate = after.date;
+    if (!validDate(after.date)) throw new RequestError(400, 'Choose a valid series start date.');
+  }
+  let rule = validateRepeat(body.repeat, after);
+  if (split && rule?.count && rule.count === previous.repeat.count) {
+    rule = { ...rule, count: rule.count - index };
+  }
+  const remaining = {};
+  if (rule) {
+    for (const [key, override] of Object.entries(exceptions)) {
+      const offset = recurrenceIndex(previous, key) - (split ? index : 0);
+      if (offset < 0 || rule.count && offset >= rule.count) continue;
+      const next = occurrenceDate(after.date, rule, offset);
+      if (rule.until && next > rule.until) continue;
+      if (key === date) continue;
+      const shifted = override && addDays(next, (Date.parse(override.date) - Date.parse(key)) / 86400000);
+      remaining[next] = override ? { ...override, id: after.id, date: shifted, endDate: shifted } : null;
+    }
+  }
+  if (split) write({ ...previous, updatedAt: now(), repeat: { ...previous.repeat, until: '', count: index }, exceptions: Object.fromEntries(Object.entries(exceptions).filter(([key]) => key < date)) });
+  write(seriesRecord(after, rule, remaining));
+  return after;
 }
 
 function sessionToken(request) {
@@ -312,12 +377,14 @@ function respond(response, body, status = 200, type = 'application/json; charset
 }
 
 const household = makeHousehold(db, demo, today);
+const handleOCR = receiptOCR(db, demo);
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
   ['/holidays', ['index.html', 'text/html; charset=utf-8']],
   ['/lists', ['index.html', 'text/html; charset=utf-8']],
   ['/lists.js', ['lists.js', 'text/javascript; charset=utf-8']],
+  ['/recurrence.js', ['recurrence.js', 'text/javascript; charset=utf-8']],
   ['/birthdays.js', ['birthdays.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/colors.js', ['colors.js', 'text/javascript; charset=utf-8']],
@@ -333,8 +400,7 @@ function limitedCalendar(url, member) {
   if ((from !== null && !validDate(from)) || (to !== null && !validDate(to)) || (from && to && to < from)) {
     throw new RequestError(400, 'Use dates in YYYY-MM-DD order.');
   }
-  return entries().filter(item => (!from || item.endDate >= from) && (!to || item.date <= to) &&
-    (!member || item.people.includes(member) || item.people.includes('family')));
+  return { from, to, includes: item => !member || item.people.includes(member) || item.people.includes('family') };
 }
 
 async function handle(request, response) {
@@ -380,16 +446,17 @@ async function handle(request, response) {
     const token = feed?.[1] || (path === '/api/v1/calendar' && request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1]);
     const access = token && keyLookup.get(digest(token), feed ? 'feed' : 'api');
     if (!access) throw new RequestError(path === '/api/v1/calendar' ? 401 : 404, 'Calendar access key is missing or invalid.');
-    const result = limitedCalendar(url, access.member);
-    const from = url.searchParams.get('from');
-    const to = url.searchParams.get('to');
+    const { from, to, includes } = limitedCalendar(url, access.member);
     const year = Number(today().slice(0, 4));
     if (feed && !from && !to) {
-      return respond(response, method === 'HEAD' ? '' : toICalendar(result.concat(household.birthdaySeries(year)), timezone), 200, 'text/calendar; charset=utf-8');
+      return respond(response, method === 'HEAD' ? '' : toICalendar(calendarSeries(entries(), includes).concat(household.birthdaySeries(year)), timezone), 200, 'text/calendar; charset=utf-8');
     }
     const first = from || (to ? to.slice(0, 4) + '-01-01' : year + '-01-01');
     const last = to || (from ? from.slice(0, 4) + '-12-31' : (year + 1) + '-12-31');
-    result.push(...household.birthdayEntries(first, last));
+    const birthdays = household.birthdayEntries(first, last);
+    const records = entries();
+    const result = records.filter(item => !item.repeat && (!from || item.endDate >= from) && (!to || item.date <= to) && includes(item));
+    result.push(...expandEntries(records.filter(item => item.repeat), first, last).filter(includes), ...birthdays);
     result.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
     if (feed) return respond(response, method === 'HEAD' ? '' : toICalendar(result, timezone), 200, 'text/calendar; charset=utf-8');
     const visibleMembers = access.member ? members().filter(member => member.id === access.member || member.id === 'family' || result.some(item => item.people.includes(member.id))) : members();
@@ -444,14 +511,34 @@ async function handle(request, response) {
       return respond(response, { username });
     }
   }
+  if (path === '/api/household/ocr' || path.startsWith('/api/household/ocr/')) {
+    return handleOCR(path, request, response, jsonBody, respond, user, household.getReport);
+  }
   if (path === '/api/household' || path.startsWith('/api/household/')) {
-    return household.handle(path, method, request, response, jsonBody, respond);
+    return household.handle(path, method, request, response, jsonBody, respond, user, url.searchParams);
   }
   if (path === '/api/calendar' && method === 'GET') {
     return respond(response, { timezone, today: today(), members: members(), entries: entries(), birthdays: household.birthdays(), demo });
   }
   if (path === '/calendar.ics' && method === 'GET') {
-    return respond(response, toICalendar(entries().concat(household.birthdaySeries(Number(today().slice(0, 4)))), timezone), 200, 'text/calendar; charset=utf-8', { 'Content-Disposition': 'attachment; filename="family-huddle.ics"' });
+    return respond(response, toICalendar(calendarSeries(entries(), () => true).concat(household.birthdaySeries(Number(today().slice(0, 4)))), timezone), 200, 'text/calendar; charset=utf-8', { 'Content-Disposition': 'attachment; filename="family-huddle.ics"' });
+  }
+  const series = path.match(/^\/api\/series\/([a-f0-9-]{36})\/(\d{4}-\d{2}-\d{2})$/);
+  if (series && ['PUT', 'DELETE'].includes(method)) {
+    const body = await jsonBody(request);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const record = selectEntry.get(series[1]);
+      if (!record) throw new RequestError(404, 'Series not found.');
+      const previous = JSON.parse(record.payload);
+      if (body.updatedAt !== previous.updatedAt) throw new RequestError(409, 'This series changed. Reload the calendar before trying again.');
+      const value = seriesMutation(previous, series[2], body, method === 'DELETE');
+      db.exec('COMMIT');
+      return respond(response, value || {});
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   }
   const entry = path.match(/^\/api\/entries\/([a-f0-9-]{36})$/);
   if ((path === '/api/entries' && method === 'POST') || (entry && method === 'PUT')) {
@@ -464,7 +551,8 @@ async function handle(request, response) {
         throw new RequestError(409, 'This entry changed. Reload the calendar before trying again.');
       }
     }
-    const value = validateEntry(body, id);
+    const validated = validateEntry(body, id);
+    const value = seriesRecord(validated, validateRepeat(body.repeat, validated));
     putEntry.run(id, JSON.stringify(value));
     return respond(response, value, entry ? 200 : 201);
   }

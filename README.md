@@ -46,7 +46,7 @@ Open **Lists** from the sidebar or mobile tab.
 - **Birthdays** tracks friends and extended family without creating login profiles. Enter the day and month, and optionally the birth year to calculate their age at each occurrence. Birthdays appear every year in the calendar and in the upcoming list. A 29 February birthday appears on 28 February in non-leap years.
 - **Shopping** supports multiple shared lists. Open an item's details to add a store, product URL, aisle and price. Select a store to order items by aisle and optionally filter to one aisle. Items without store assignments remain available under **No aisle**. Swipe right to tick off or restore an item and swipe left to open its details. Buttons and checkboxes provide the same actions.
 - **Receipt entry** accepts pasted or typed text with one item and amount per line, such as `Oat milk 1.65`. Review the matched items and prices before applying them to one store. Shopping links and aisles stay attached to their items. Prices use GBP.
-- **Christmas cards** lets you paste one recipient per line into reusable groups such as a school class or workplace. Choose a year and tick off cards as they are given or sent. Each year has its own checklist.
+- **Cards & Invite Lists** lets you paste one recipient per line into reusable groups such as a school class or workplace. Choose a year for an annual list, or use a persistent checklist for an invitation.
 
 ## Calendar clients and assistants
 
@@ -61,3 +61,20 @@ curl -H "Authorization: Bearer ${HUDDLE_API_TOKEN}" \
 ```
 
 Run `npm test` for the calendar export and access integration tests.
+
+## Repeats, receipts and price reports
+
+- Use **Repeat** for timed or all-day events and reminders. A short month uses its last valid date for date-based repeats, and its last matching weekday for fifth-weekday repeats. The edit form lets you update or remove one occurrence, the rest of the series, or the whole series. Calendar feeds include recurring rules and exceptions.
+- Open **Lists → Shopping → Manage stores** as the household owner to add, rename or archive stores. Store archival keeps shopping and price records. A store can be deleted after its references have been removed.
+- The item editor links to an existing product or creates a new catalogue entry. Add a pack amount in grams, millilitres or items for standard-unit comparisons. Existing undated prices stay available in shopping, and dated history starts with manual observations or confirmed receipts.
+- **Enter receipt** accepts JPEG, PNG and WebP photos up to 8 MB, or pasted text. Local photo scanning requires Tesseract with English language data on the app server. Review the date, product match, pack price and discount before saving. Searchable OCR text and photo bytes are used for processing. Confirmed line details and the image fingerprint are saved to the database.
+- **Lists → Prices** shows dated observations, period comparisons, recent prices, a fixed basket and secondary spending summaries. Use the price-type filter to compare like-for-like observations. Products with missing baselines show insufficient history, and prices more than 28 days old are labelled stale.
+- **Cards & Invite Lists** reuses the saved recipients and completion history. Annual lists look up completion by household year, so a new checklist appears on 1 January even if the server was offline. One-off lists keep their checks until reset manually.
+
+### Optional OpenRouter
+
+Local OCR and deterministic price reports work without OpenRouter. For an optional configured vision model and on-demand AI insights, set `OPENROUTER_API_KEY` and `HUDDLE_OCR_MODEL`, or supply `HUDDLE_OCR_ENCRYPTION_KEY` as a 64-digit hexadecimal key and enter the model and API key under **Scan settings**. Keep the encryption key in the deployment’s secret configuration alongside database backups. The model must support image input and structured responses for OCR. The connection test verifies the API key. An image or aggregated report is sent to OpenRouter only after the user chooses the external action and confirms it.
+
+### Tests
+
+Run `npm test` for the HTTP integration suite. To run the calendar browser regression check, install Playwright locally (`npm install --no-save playwright`) and run `npx playwright install chromium` followed by `node checks/calendar-browser.cjs`. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an installed Chromium binary.

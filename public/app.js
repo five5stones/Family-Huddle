@@ -1,6 +1,7 @@
 import { palette } from './colors.js';
 import { birthdayOccurrence } from './birthdays.js';
 import { setupLists } from './lists.js';
+import { expandEntries, repeatOptions } from './recurrence.js';
 
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
@@ -93,7 +94,9 @@ function avatars(item) {
 function filteredEntries() {
   const year = Number(month.slice(0, 4));
   const occurrences = (calendar.birthdays || []).flatMap(birthday => [year - 1, year, year + 1].map(value => birthdayOccurrence(birthday, value)).filter(Boolean));
-  return calendar.entries.concat(occurrences).filter(item => !filter || item.people.includes(filter) || (filter !== 'family' && item.people.includes('family')));
+  const from = planner ? year + '-01-01' : offset(month, -6);
+  const to = planner ? year + '-12-31' : offset(month, 41);
+  return expandEntries(calendar.entries, from, to).concat(occurrences).filter(item => !filter || item.people.includes(filter) || (filter !== 'family' && item.people.includes('family')));
 }
 
 function openCalendarItem(id) {
@@ -141,7 +144,7 @@ function holidayLanes(days, holidays) {
 
 function eventChip(item, day) {
   const tag = kiosk ? 'span' : 'button';
-  const details = item.kind === 'event' ? '<span class="chip-time">' + item.time + '</span>' : '';
+  const details = item.kind === 'event' && item.time ? '<span class="chip-time">' + item.time + '</span>' : '';
   const icon = item.kind === 'birthday' ? '<i class="birthday-mark" aria-hidden="true">✦</i>' : item.kind === 'reminder' ? '<i class="task-mark" aria-hidden="true">' + (item.completed ? '✓' : '') + '</i>' : '<i class="entry-dot" aria-hidden="true"></i>';
   return '<' + tag + ' class="entry-chip ' + item.kind + (item.completed ? ' completed' : '') + '" ' +
     (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + day + '" ') + 'style="--person:' + member(item.people[0]).color + '" title="' + html(item.title) + '">' +
@@ -195,7 +198,7 @@ function renderAgenda(items) {
     '<button type="button" class="icon-button agenda-dismiss" data-close aria-label="Close day agenda">×</button></div><div class="agenda-body">' +
     (dayItems.length ? dayItems.map(item => {
       const dateRange = formatDate(item.date, options) + (item.endDate === item.date ? '' : ' – ' + formatDate(item.endDate, options));
-      const subtitle = item.kind === 'birthday' ? item.notes || 'Annual birthday reminder' : item.kind === 'event' ? item.time + ' – ' + item.endTime : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
+      const subtitle = item.kind === 'birthday' ? item.notes || 'Annual birthday reminder' : item.kind === 'event' ? item.time ? item.time + ' – ' + item.endTime : 'All day' : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
       return '<article class="agenda-item ' + item.kind + '" style="--person:' + member(item.people[0]).color + '">' +
         '<div class="agenda-item-top"><button class="agenda-entry" data-entry="' + item.id + '"><strong>' + html(item.title) + '</strong><small>' + html(subtitle) + '</small></button>' + avatars(item) + '</div>' +
         (item.kind === 'reminder' ? '<label class="done-control"><input type="checkbox" data-complete="' + item.id + '"' + (item.completed ? ' checked' : '') + '> Mark done</label>' : '') + '</article>';
@@ -271,17 +274,31 @@ function closeButton() {
   return '<button type="button" data-close class="icon-button close" aria-label="Close">×</button>';
 }
 
+function entryURL(item) {
+  return item.seriesId ? '/api/series/' + item.seriesId + '/' + item.originalDate : '/api/entries/' + item.id;
+}
+
 function openEntry(item) {
   const dialog = $('#entry-dialog');
   const editing = Boolean(item);
   const value = item || { kind: planner ? 'holiday' : 'event', title: '', date: selected, endDate: selected, time: '09:00', endTime: '10:00', people: [filter || 'family'], notes: '' };
+  const rule = value.repeat || {};
+  const scopeOptions = '<label>Apply to<select name="scope"><option value="one">This occurrence</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>';
+  const repeats = '<label>Repeat<select name="frequency"><option value="">None</option>' +
+    Object.entries(repeatOptions).map(([key, name]) => '<option value="' + key + '"' + (rule.frequency === key ? ' selected' : '') + '>' + name + '</option>').join('') + '</select></label>' +
+    '<label data-repeat-pattern>Repeat by<select name="pattern"><option value="date">Day of the month</option><option value="weekday"' + (rule.pattern === 'weekday' ? ' selected' : '') + '>Weekday in the month</option></select></label>' +
+    '<label data-repeat-end>Ends<select name="repeatEnd"><option value="">Never</option><option value="until"' + (rule.until ? ' selected' : '') + '>On a date</option><option value="count"' + (rule.count ? ' selected' : '') + '>After a number of occurrences</option></select></label>' +
+    '<label data-repeat-until>Repeat until<input name="until" type="date" value="' + html(rule.until) + '"></label>' +
+    '<label data-repeat-count>Occurrences<input name="count" type="number" min="1" max="10000" value="' + html(rule.count ?? '') + '"></label>';
   dialog.innerHTML = '<div class="dialog-head"><h2>' + (planner ? editing ? 'Edit holiday' : 'New holiday' : editing ? 'Edit entry' : 'New entry') + '</h2>' + closeButton() + '</div>' +
     '<form id="entry-form"><fieldset class="segmented"' + (planner ? ' hidden' : '') + '><legend>Entry type</legend>' +
     Object.entries(kinds).map(([kind, label]) => '<label><input type="radio" name="kind" value="' + kind + '"' + (kind === value.kind ? ' checked' : '') + '><span>' + label + '</span></label>').join('') +
     '</fieldset><label>Title<input name="title" required maxlength="100" value="' + html(value.title) + '"></label>' +
     '<div class="form-row"><label>Date<input name="date" type="date" required value="' + value.date + '"></label><label data-kind="holiday">Last day<input name="endDate" type="date" value="' + value.endDate + '"></label></div>' +
     '<div class="duration-options" data-kind="holiday"><button type="button" class="secondary" data-duration="7">1 week</button><button type="button" class="secondary" data-duration="14">2 weeks</button></div>' +
-    '<div class="form-row" data-kind="event"><label>Starts<input name="time" type="time" value="' + (value.time || '09:00') + '"></label><label>Ends<input name="endTime" type="time" value="' + (value.endTime || '10:00') + '"></label></div>' +
+    '<label class="done-control" data-all-day><input name="allDay" type="checkbox"' + (value.allDay ? ' checked' : '') + '> All day</label>' +
+    '<div class="form-row" data-event-time><label>Starts<input name="time" type="time" value="' + (value.time || '09:00') + '"></label><label>Ends<input name="endTime" type="time" value="' + (value.endTime || '10:00') + '"></label></div>' +
+    (value.seriesId ? scopeOptions : '') + '<div class="form-row" data-repeat-fields>' + repeats + '</div>' +
     '<fieldset class="people-field"><legend>Who is it for?</legend><div>' +
     calendar.members.map(person => '<label><input type="checkbox" name="people" value="' + person.id + '"' + (value.people.includes(person.id) ? ' checked' : '') + '><span style="--person:' + person.color + '"><i class="entry-dot"></i>' + html(person.name) + '</span></label>').join('') +
     '</div></fieldset><label>Notes <span class="optional">optional</span><textarea name="notes" maxlength="1000" rows="2">' + html(value.notes) + '</textarea></label>' +
@@ -294,6 +311,24 @@ function openEntry(item) {
       section.hidden = section.dataset.kind !== kind;
       section.querySelectorAll('input').forEach(input => { input.required = !section.hidden; input.disabled = section.hidden; });
     });
+    const allDay = kind === 'event' && form.elements.allDay.checked;
+    form.querySelector('[data-all-day]').hidden = kind !== 'event';
+    const timing = form.querySelector('[data-event-time]');
+    timing.hidden = kind !== 'event' || allDay;
+    timing.querySelectorAll('input').forEach(input => { input.disabled = timing.hidden; input.required = !timing.hidden; });
+    const standalone = kind === 'holiday' || form.elements.scope?.value === 'one';
+    const frequency = form.elements.frequency.value;
+    const end = form.elements.repeatEnd.value;
+    form.querySelector('[data-repeat-fields]').hidden = standalone;
+    for (const [selector, visible] of [
+      ['pattern', ['monthly', 'quarterly', 'semiannual', 'annually'].includes(frequency)],
+      ['end', Boolean(frequency)], ['until', Boolean(frequency) && end === 'until'], ['count', Boolean(frequency) && end === 'count']
+    ]) {
+      const field = form.querySelector('[data-repeat-' + selector + ']');
+      field.hidden = !visible;
+      const input = field.querySelector('input');
+      if (input) { input.required = visible && !standalone; input.disabled = input.required === false; }
+    }
     form.elements.endDate.min = form.elements.date.value;
     if (form.elements.endDate.value < form.elements.date.value) form.elements.endDate.value = form.elements.date.value;
   }
@@ -313,11 +348,16 @@ function openEntry(item) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const data = new FormData(form);
-    const payload = { ...Object.fromEntries(data), people: data.getAll('people'), completed: value.completed, updatedAt: value.updatedAt };
+    const repeat = data.get('frequency') && data.get('kind') !== 'holiday' ? {
+      frequency: data.get('frequency'), pattern: data.get('pattern'),
+      until: data.get('repeatEnd') === 'until' ? data.get('until') : '',
+      count: data.get('repeatEnd') === 'count' && data.get('count') ? Number(data.get('count')) : null
+    } : null;
+    const payload = { ...Object.fromEntries(data), repeat, allDay: data.has('allDay'), people: data.getAll('people'), completed: value.completed, updatedAt: value.updatedAt };
     await dialogAction(form, async () => {
-      const saved = await api('/api/entries' + (editing ? '/' + value.id : ''), editing ? 'PUT' : 'POST', payload);
-      month = monthOf(saved.date);
-      selected = saved.date;
+      const saved = await api(editing ? entryURL(value) : '/api/entries', editing ? 'PUT' : 'POST', payload);
+      selected = payload.scope === 'all' && payload.repeat ? payload.date : saved.date;
+      month = monthOf(selected);
       if (filter && !saved.people.includes(filter) && !(filter !== 'family' && saved.people.includes('family'))) filter = '';
       dialog.close();
       await refresh();
@@ -325,9 +365,10 @@ function openEntry(item) {
     });
   });
   $('#delete-entry')?.addEventListener('click', async () => {
-    if (!window.confirm('Delete this entry?')) return;
+    const scope = form.elements.scope?.value;
+    if (!window.confirm(scope === 'all' ? 'Delete the entire series?' : scope === 'future' ? 'Delete this and following occurrences?' : 'Delete this entry?')) return;
     await dialogAction(form, async () => {
-      await api('/api/entries/' + value.id, 'DELETE');
+      await api(entryURL(value), 'DELETE', scope ? { scope, updatedAt: value.updatedAt } : undefined);
       dialog.close();
       await refresh();
       toast('Entry deleted');
@@ -694,10 +735,10 @@ $('#agenda').onclick = event => {
 $('#agenda').onchange = async event => {
   const id = event.target.dataset.complete;
   if (!id) return;
-  const item = calendar.entries.find(entry => entry.id === id);
+  const item = filteredEntries().find(entry => entry.id === id);
   event.target.disabled = true;
   try {
-    await api('/api/entries/' + id, 'PUT', { ...item, completed: event.target.checked });
+    await api(entryURL(item), 'PUT', { ...item, scope: 'one', completed: event.target.checked });
     await refresh();
   } catch (error) { event.target.checked = item.completed; event.target.disabled = false; toast(error.message); }
 };

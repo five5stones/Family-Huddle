@@ -209,3 +209,105 @@ test('birthdays recur, receipt updates preserve store details, and card status i
   snapshot = await (await app(root)).json();
   assert.equal(snapshot.lists.some(list => list.id === group.id), false);
 });
+
+test('series retain local time across DST, support scoped edits and export repeat rules', { timeout: 15000 }, async t => {
+  const base = await startPrivateServer(t);
+  const credentials = await fetch(base + '/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'integration-test-password' })
+  });
+  const cookie = credentials.headers.get('set-cookie').split(';')[0];
+  const app = (path, method = 'GET', body) => fetch(base + path, {
+    method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const saved = await (await app('/api/entries', 'POST', {
+    kind: 'event', date: '2027-03-21', time: '10:00', endTime: '11:00',
+    title: 'Sunday practice', people: ['family'], repeat: { frequency: 'weekly', count: 4 }
+  })).json();
+  assert.ok(saved.id);
+  const series = '/api/series/' + saved.id + '/';
+  const moved = await app(series + '2027-03-28', 'PUT', {
+    ...saved, scope: 'one', date: '2027-03-29', title: 'Monday practice'
+  });
+  assert.equal(moved.status, 200);
+  const current = (await (await app('/api/calendar')).json()).entries.find(item => item.id === saved.id);
+  assert.equal((await app(series + '2027-04-04', 'DELETE', { scope: 'future', updatedAt: current.updatedAt })).status, 200);
+  const token = (await (await app('/api/access', 'POST', { type: 'api', label: 'Calendar' })).json()).token;
+  const calendar = async (from, to) => (await (await fetch(base + '/api/v1/calendar?from=' + from + '&to=' + to, {
+    headers: { Authorization: 'Bearer ' + token }
+  })).json()).entries;
+  assert.deepEqual((await calendar('2027-03-20', '2027-04-20')).map(item => [item.date, item.time, item.title]), [
+    ['2027-03-21', '10:00', 'Sunday practice'], ['2027-03-29', '10:00', 'Monday practice']
+  ]);
+  assert.equal((await app('/api/entries', 'POST', { kind: 'event', allDay: true, date: '2027-01-31', people: ['family'], title: 'Month end', repeat: { frequency: 'monthly', count: 3 } })).status, 201);
+  assert.deepEqual((await calendar('2027-01-01', '2027-02-28')).map(item => item.date), ['2027-01-31', '2027-02-28']);
+  const ics = await (await app('/calendar.ics')).text();
+  assert.match(ics, /BEGIN:VTIMEZONE\r\nTZID:Europe\/London/);
+  assert.match(ics, /DTSTART;TZID=Europe\/London:20270321T100000/);
+  assert.match(ics, /EXDATE;TZID=Europe\/London:20270328T100000/);
+  assert.match(ics, /DTSTART:20270329T090000Z/);
+  assert.match(ics, /RRULE:FREQ=MONTHLY;BYMONTHDAY=31,-1;BYSETPOS=1;COUNT=3/);
+});
+
+test('store ageing, dated receipt corrections and regular basket reports preserve comparable prices', { timeout: 15000 }, async t => {
+  const base = await startPrivateServer(t);
+  const credentials = await fetch(base + '/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'integration-test-password' })
+  });
+  const cookie = credentials.headers.get('set-cookie').split(';')[0];
+  const app = (path, method = 'GET', body) => fetch(base + '/api/household' + path, {
+    method, headers: { Cookie: cookie, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const store = await (await app('/stores', 'POST', { name: 'Corner Shop' })).json();
+  assert.ok(store.id);
+  assert.equal((await app('/stores', 'POST', { name: 'corner shop' })).status, 409);
+  const list = await (await app('/lists', 'POST', { kind: 'shopping', name: 'Weekly' })).json();
+  const baseList = '/lists/' + list.id;
+  const item = await (await app(baseList + '/rows', 'POST', { name: 'Butter', packSize: '250 g', packAmount: 250, packUnit: 'g',
+    offers: [{ store: 'Corner Shop', aisle: '4', url: 'https://example.com/butter' }] })).json();
+  const enter = (purchasedOn, price, type, extra = {}) => ({ store: 'Corner Shop', purchasedOn, total: price,
+    prices: [{ id: item.id, description: 'BUTTER 250 G', price, type }], ...extra });
+  assert.equal((await app(baseList + '/receipt', 'POST', enter('2021-12-30', 185, 'regular'))).status, 200);
+  const second = await (await app(baseList + '/receipt', 'POST', enter('2022-01-02', 215, 'regular'))).json();
+  assert.ok(second.receiptId);
+  assert.equal((await app(baseList + '/receipt', 'POST', enter('2022-01-02', 215, 'regular'))).status, 409);
+  assert.equal((await app(baseList + '/receipt', 'POST', enter('2022-01-03', 160, 'loyalty'))).status, 200);
+  assert.equal((await app('/basket', 'PUT', { items: [{ id: item.productId, quantity: 2 }] })).status, 200);
+  const report = async () => (await (await app('/reports?from=2021-12-31&to=2022-01-04&basis=regular&store=' + store.id)).json());
+  const first = await report();
+  assert.equal(first.changes[0].difference, 30);
+  assert.equal(first.changes[0].percentage.toFixed(1), '16.2');
+  assert.equal(first.changes[0].latest.price, 215);
+  assert.equal(first.comparisons.find(item => item.id === store.id).latest, 430);
+  assert.equal((await app(baseList + '/receipt/' + second.receiptId, 'PUT', enter('2022-01-02', 205, 'regular'))).status, 200);
+  assert.equal((await report()).changes[0].difference, 20);
+  assert.equal((await app('/stores/' + store.id, 'DELETE')).status, 409);
+  assert.equal((await app('/stores/' + store.id, 'PUT', { name: 'Village Shop', archived: true })).status, 200);
+  assert.equal((await report()).changes[0].latest.store, 'Village Shop');
+  assert.equal((await (await app('')).json()).lists[0].rows[0].offers[0].aisle, '4');
+  const group = await (await app('/lists', 'POST', { name: 'Invitations', kind: 'cards', annual: false })).json();
+  const cards = '/lists/' + group.id;
+  const recipient = await (await app(cards + '/rows', 'POST', { name: 'Friend', notes: 'Contact at school' })).json();
+  assert.equal((await app(cards + '/rows/' + recipient.id, 'PATCH', { year: 0, sent: true })).status, 200);
+  assert.equal((await app(cards + '/reset', 'POST', {})).status, 200);
+  const after = (await (await app('')).json()).lists.find(list => list.id === group.id);
+  assert.equal(after.annual, false);
+  assert.equal(after.rows[0].notes, 'Contact at school');
+  assert.deepEqual(after.rows[0].sent, []);
+});
+
+test('repeat frequencies honour short months, leap days and inclusive ending dates', async () => {
+  const { expandEntries } = await import('../public/recurrence.js');
+  const dates = (date, frequency, { count = null, until = '', pattern = 'date' } = {}) => expandEntries([
+    { id: 'entry', date, endDate: date, repeat: { frequency, count, until, pattern } }
+  ], '2026-01-01', '2029-12-31').map(item => item.date);
+  assert.deepEqual(dates('2026-12-31', 'daily', { until: '2027-01-02' }), ['2026-12-31', '2027-01-01', '2027-01-02']);
+  assert.deepEqual(dates('2026-12-31', 'fortnightly', { count: 2 }), ['2026-12-31', '2027-01-14']);
+  assert.deepEqual(dates('2026-01-31', 'quarterly', { count: 3 }), ['2026-01-31', '2026-04-30', '2026-07-31']);
+  assert.deepEqual(dates('2026-08-31', 'semiannual', { count: 3 }), ['2026-08-31', '2027-02-28', '2027-08-31']);
+  assert.deepEqual(dates('2028-02-29', 'annually', { count: 2 }), ['2028-02-29', '2029-02-28']);
+  assert.deepEqual(dates('2026-01-30', 'monthly', { count: 3, pattern: 'weekday' }), ['2026-01-30', '2026-02-27', '2026-03-27']);
+});
