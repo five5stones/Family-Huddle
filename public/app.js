@@ -1,4 +1,4 @@
-import { palette } from './colors.js';
+import { normaliseColour, readableColour, suggestColour } from './colors.js';
 import { birthdayOccurrence } from './birthdays.js';
 import { setupLists } from './lists.js';
 import { expandEntries, repeatOptions } from './recurrence.js';
@@ -84,10 +84,15 @@ function initials(person) {
   return person.id === 'family' ? 'F' : person.name.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
 }
 
+function personStyle(colour) {
+  const visual = readableColour(colour);
+  return '--person:' + visual.colour + ';--person-ink:' + visual.ink + ';--person-accent:' + visual.accent;
+}
+
 function avatars(item) {
   return '<span class="avatars">' + item.people.map(id => {
     const person = member(id);
-    return '<span class="avatar small" style="--person:' + person.color + '" title="' + html(person.name) + '" aria-label="' + html(person.name) + '">' + html(initials(person)) + '</span>';
+    return '<span class="avatar small" style="' + personStyle(person.color) + '" title="' + html(person.name) + '" aria-label="' + html(person.name) + '">' + html(initials(person)) + '</span>';
   }).join('') + '</span>';
 }
 
@@ -124,7 +129,7 @@ function renderMembers() {
   const focused = document.activeElement?.dataset.filter;
   $('#members').innerHTML = [
     '<button class="member" data-filter="" aria-pressed="' + !filter + '"><span class="avatar all-avatar" aria-hidden="true">◉</span><span>Everyone</span></button>',
-    ...calendar.members.map(person => '<button class="member" data-filter="' + person.id + '" aria-pressed="' + (filter === person.id) + '"><span class="avatar" style="--person:' + person.color + '" aria-hidden="true">' + html(initials(person)) + '</span><span>' + html(person.name) + '</span></button>')
+    ...calendar.members.map(person => '<button class="member" data-filter="' + person.id + '" aria-pressed="' + (filter === person.id) + '"><span class="avatar" style="' + personStyle(person.color) + '" aria-hidden="true">' + html(initials(person)) + '</span><span>' + html(person.name) + '</span></button>')
   ].join('');
   if (focused !== undefined) [...$('#members').children].find(button => button.dataset.filter === focused)?.focus();
 }
@@ -147,7 +152,7 @@ function eventChip(item, day) {
   const details = item.kind === 'event' && item.time ? '<span class="chip-time">' + item.time + '</span>' : '';
   const icon = item.kind === 'birthday' ? '<i class="birthday-mark" aria-hidden="true">✦</i>' : item.kind === 'reminder' ? '<i class="task-mark" aria-hidden="true">' + (item.completed ? '✓' : '') + '</i>' : '<i class="entry-dot" aria-hidden="true"></i>';
   return '<' + tag + ' class="entry-chip ' + item.kind + (item.completed ? ' completed' : '') + '" ' +
-    (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + day + '" ') + 'style="--person:' + member(item.people[0]).color + '" title="' + html(item.title) + '">' +
+    (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + day + '" ') + 'style="' + personStyle(member(item.people[0]).color) + '" title="' + html(item.title) + '">' +
     icon + details + '<span class="chip-title">' + html(item.title) + '</span>' + avatars(item) + '</' + tag + '>';
 }
 
@@ -172,7 +177,7 @@ function renderCalendar(items) {
     }).join('');
     const strips = lanes.flatMap((lane, rowIndex) => lane.map(({ item, start, end }) => {
       const tag = kiosk ? 'span' : 'button';
-      return '<' + tag + ' class="holiday-strip" style="grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (rowIndex + 2) + ';--person:' + member(item.people[0]).color + '" ' +
+      return '<' + tag + ' class="holiday-strip" style="grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (rowIndex + 2) + ';' + personStyle(member(item.people[0]).color) + '" ' +
         (kiosk ? '' : 'data-entry="' + item.id + '" data-day="' + days[start] + '" ') + 'title="' + html(item.title) + '"><span aria-hidden="true">⚑</span><span class="strip-title">' + html(item.title) + '</span>' + avatars(item) + '</' + tag + '>';
     })).join('');
     const dayItems = days.map((day, column) => {
@@ -199,7 +204,7 @@ function renderAgenda(items) {
     (dayItems.length ? dayItems.map(item => {
       const dateRange = formatDate(item.date, options) + (item.endDate === item.date ? '' : ' – ' + formatDate(item.endDate, options));
       const subtitle = item.kind === 'birthday' ? item.notes || 'Annual birthday reminder' : item.kind === 'event' ? item.time ? item.time + ' – ' + item.endTime : 'All day' : item.kind === 'holiday' ? 'Holiday · ' + dateRange : item.completed ? 'Completed' : item.date === calendar.today ? 'Due today' : 'Due ' + formatDate(item.date, options);
-      return '<article class="agenda-item ' + item.kind + '" style="--person:' + member(item.people[0]).color + '">' +
+      return '<article class="agenda-item ' + item.kind + '" style="' + personStyle(member(item.people[0]).color) + '">' +
         '<div class="agenda-item-top"><button class="agenda-entry" data-entry="' + item.id + '"><strong>' + html(item.title) + '</strong><small>' + html(subtitle) + '</small></button>' + avatars(item) + '</div>' +
         (item.kind === 'reminder' ? '<label class="done-control"><input type="checkbox" data-complete="' + item.id + '"' + (item.completed ? ' checked' : '') + '> Mark done</label>' : '') + '</article>';
     }).join('') : '<p class="empty-agenda">Nothing on the calendar for this day.</p>') +
@@ -226,7 +231,7 @@ function renderPlanner(holidays) {
       const dayButtons = days.map((day, index) => !inMonth(day) ? '<span></span>' :
         '<button class="planner-day' + (day === calendar.today ? ' current' : '') + '" style="grid-column:' + (index + 1) + '" data-plan-day="' + day + '" aria-label="' + html(formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' })) + '">' + Number(day.slice(-2)) + '</button>').join('');
       const strips = lanes.flatMap((lane, index) => lane.map(({ item, start, end }) =>
-        '<div class="planner-strip" style="--person:' + member(item.people[0]).color + ';grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (index + 2) + '">' +
+        '<div class="planner-strip" style="' + personStyle(member(item.people[0]).color) + ';grid-column:' + (start + 1) + '/' + (end + 2) + ';grid-row:' + (index + 2) + '">' +
         '<span class="drag-handle" data-drag="' + item.id + '" data-anchor="' + days[start] + '" aria-hidden="true" title="Drag to move">⠿</span>' +
         '<button type="button" data-holiday="' + item.id + '" title="' + html(item.title) + '">' + html(item.title) + '</button></div>')).join('');
       weeks.push('<div class="planner-week" data-week="' + week + '" data-month="' + start + '">' + dayButtons + strips + '</div>');
@@ -300,7 +305,7 @@ function openEntry(item) {
     '<div class="form-row" data-event-time><label>Starts<input name="time" type="time" value="' + (value.time || '09:00') + '"></label><label>Ends<input name="endTime" type="time" value="' + (value.endTime || '10:00') + '"></label></div>' +
     (value.seriesId ? scopeOptions : '') + '<div class="form-row" data-repeat-fields>' + repeats + '</div>' +
     '<fieldset class="people-field"><legend>Who is it for?</legend><div>' +
-    calendar.members.map(person => '<label><input type="checkbox" name="people" value="' + person.id + '"' + (value.people.includes(person.id) ? ' checked' : '') + '><span style="--person:' + person.color + '"><i class="entry-dot"></i>' + html(person.name) + '</span></label>').join('') +
+    calendar.members.map(person => '<label><input type="checkbox" name="people" value="' + person.id + '"' + (value.people.includes(person.id) ? ' checked' : '') + '><span style="' + personStyle(person.color) + '"><i class="entry-dot"></i>' + html(person.name) + '</span></label>').join('') +
     '</div></fieldset><label>Notes <span class="optional">optional</span><textarea name="notes" maxlength="1000" rows="2">' + html(value.notes) + '</textarea></label>' +
     '<p class="error" role="alert"></p><div class="dialog-actions">' + (editing ? '<button type="button" id="delete-entry" class="danger">Delete</button>' : '') +
     '<button type="button" data-close class="secondary cancel">Cancel</button><button class="primary">Save entry</button></div></form>';
@@ -391,26 +396,51 @@ async function dialogAction(form, action) {
 function renderFamily(person) {
   const dialog = $('#family-dialog');
   const used = new Set(calendar.members.filter(item => item.id !== person?.id).map(item => item.color));
-  const free = palette.find(({ color }) => !used.has(color))?.color;
+  const colour = person?.color || suggestColour(used);
   dialog.innerHTML = '<div class="dialog-head"><h2>Family members</h2>' + closeButton() + '</div>' +
-    '<div class="manage-members">' + calendar.members.map(item => '<button type="button" class="manage-member" data-member="' + item.id + '"><span class="avatar" style="--person:' + item.color + '">' + html(initials(item)) + '</span>' + html(item.name) + '<span>Edit</span></button>').join('') + '</div>' +
-    (person || free ? '<form id="member-form"><h3>' + (person ? 'Edit member' : 'Add a member') + '</h3><label>Name<input name="name" required maxlength="28" value="' + html(person?.name) + '"></label>' +
-      '<fieldset class="palette"><legend>Colour</legend><div>' + palette.map(({ color, name }) => '<label><input type="radio" name="color" value="' + color + '" aria-label="' + name + '"' + (color === (person?.color || free) ? ' checked' : '') + (used.has(color) ? ' disabled' : '') + '><span style="--person:' + color + '"></span></label>').join('') + '</div></fieldset><p class="error" role="alert"></p>' +
-      '<div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' : '<p>All available colours are in use.</p>') +
+    '<div class="manage-members">' + calendar.members.map(item => '<button type="button" class="manage-member" data-member="' + item.id + '"><span class="avatar" style="' + personStyle(item.color) + '">' + html(initials(item)) + '</span>' + html(item.name) + '<span>Edit</span></button>').join('') + '</div>' +
+    '<form id="member-form"><h3>' + (person ? 'Edit member' : 'Add a member') + '</h3><label>Name<input name="name" required maxlength="28" value="' + html(person?.name) + '"></label>' +
+    '<div class="member-colour"><label>Colour<input name="color" type="color" value="' + colour + '"></label>' +
+    '<label>Hex code<input name="hex" type="text" required pattern="#?[0-9a-fA-F]{6}" maxlength="7" autocomplete="off" spellcheck="false" value="' + colour.toUpperCase() + '"></label>' +
+    '<output class="avatar colour-preview" aria-label="Initials preview" style="' + personStyle(colour) + '">' + (person ? html(initials(person)) : 'Aa') + '</output></div>' +
+    '<p class="error" role="alert"></p><div class="dialog-actions">' + (person ? '<button type="button" class="secondary cancel" id="cancel-member">Cancel edit</button>' : '') + '<button class="primary">' + (person ? 'Save member' : 'Add member') + '</button></div></form>' +
     (person && person.id !== 'family' ? '<div class="account-section"><button type="button" id="manage-login" class="secondary">Manage login</button></div>' : '');
+
   $('#manage-login')?.addEventListener('click', () => openMemberLogin(person));
   dialog.querySelectorAll('[data-member]').forEach(button => button.addEventListener('click', () => renderFamily(member(button.dataset.member))));
   $('#cancel-member')?.addEventListener('click', () => renderFamily());
-  $('#member-form')?.addEventListener('submit', async event => {
+
+  const form = $('#member-form');
+  const picker = form.elements.color;
+  const hex = form.elements.hex;
+  const preview = form.querySelector('.colour-preview');
+  function syncFromPicker() {
+    hex.value = picker.value.toUpperCase();
+    preview.style.cssText = personStyle(picker.value);
+  }
+  function syncFromHex() {
+    const value = normaliseColour(hex.value.startsWith('#') ? hex.value : '#' + hex.value);
+    if (!value) return;
+    picker.value = value;
+    preview.style.cssText = personStyle(value);
+  }
+  form.elements.name.addEventListener('input', () => {
+    const name = form.elements.name.value.trim();
+    preview.textContent = name ? initials({ id: person?.id, name }) : 'Aa';
+  });
+  picker.addEventListener('input', syncFromPicker);
+  picker.addEventListener('change', syncFromPicker);
+  hex.addEventListener('input', syncFromHex);
+  form.onsubmit = async event => {
     event.preventDefault();
-    const form = event.currentTarget;
+    syncFromHex();
     await dialogAction(form, async () => {
-      await api('/api/members', person ? 'PUT' : 'POST', { ...Object.fromEntries(new FormData(form)), id: person?.id });
+      await api('/api/members', person ? 'PUT' : 'POST', { name: form.elements.name.value, color: picker.value, id: person?.id });
       await refresh();
       renderFamily();
       toast('Family members updated');
     });
-  });
+  };
 }
 
 async function openMemberLogin(person) {

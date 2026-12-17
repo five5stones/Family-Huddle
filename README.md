@@ -35,7 +35,7 @@ Each signed-in user can enable time-based two-factor authentication in **Account
 ## Calendar views
 
 - The calendar has timed events, date-only reminders you can mark done, and holiday strips. Tap or click a day number to see all entries for that day and add one.
-- Set each member's name and colour from the **Family members** controls. Choosing a person in the sidebar shows their entries and entries for the whole family.
+- Set each member's name and colour from the **Family members** controls. Pick any colour or enter its six-digit hex code. Each person has a distinct saved colour. Choosing a person in the sidebar shows their entries and entries for the whole family.
 - Open **Holiday planner** for the year view. Choose a date, pick a one- or two-week preset or set the last day directly, then choose the people involved. Drag the strip by its handle to shift the entire block. The edit form provides an exact-date option for keyboard use and for moving a holiday to another year.
 - Open `/kiosk` in a browser or dashboard web view. It uses the household session, refreshes every 30 seconds, and hides editing controls. This version provides a standalone kiosk page. Cross-origin embedding is disabled.
 

@@ -414,3 +414,28 @@ test('catalogue products survive list deletion and trolley ticks have a stable 1
   assert.equal(trolleyExpiry(restored), Infinity);
   assert.equal(restored.quantity, '2 cartons');
 });
+
+test('family profiles accept custom colours after all suggested colours are used', { timeout: 15000 }, async t => {
+  const { defaultColours, readableColour } = await import('../public/colors.js');
+  const base = await startPrivateServer(t);
+  const credentials = await fetch(base + '/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'owner', password: 'integration-test-password' })
+  });
+  const cookie = credentials.headers.get('set-cookie').split(';')[0];
+  const add = (name, color) => fetch(base + '/api/members', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, color })
+  });
+  for (const [index, colour] of defaultColours.slice(1).entries()) {
+    assert.equal((await add('Member ' + index, colour)).status, 200);
+  }
+  const custom = await add('Custom colour', '#FFFF00');
+  assert.equal(custom.status, 200);
+  assert.equal((await custom.json()).color, '#ffff00');
+  assert.equal((await add('Duplicate', '#ffff00')).status, 400);
+  assert.equal((await add('Invalid', '#12;456')).status, 400);
+  assert.equal(readableColour('#ffff00').ink, '#000000');
+  assert.notEqual(readableColour('#ffff00').accent, '#ffff00');
+  assert.equal(readableColour('#001122').ink, '#ffffff');
+});

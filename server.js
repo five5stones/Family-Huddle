@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { addDays, calendarSeries, dateKey, toICalendar, validDate } from './calendar.js';
 import { acceptedStep, newSecret } from './two-factor.js';
-import { palette } from './public/colors.js';
+import { defaultColours, normaliseColour } from './public/colors.js';
 import { makeHousehold } from './household.js';
 import { receiptOCR } from './receipt-ocr.js';
 import { parseCalendarImport } from './calendar-import.js';
@@ -66,9 +66,8 @@ const putMember = db.prepare('INSERT INTO members VALUES (?, ?, ?) ON CONFLICT(i
 const members = () => selectMembers.all();
 const entries = () => selectEntries.all().map(row => JSON.parse(row.payload))
   .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title));
-const allColors = palette.map(({ color }) => color);
 const previousColors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
-const colorUpgrades = new Map(previousColors.map((color, index) => [color, allColors[index]]));
+const colorUpgrades = new Map(previousColors.map((color, index) => [color, defaultColours[index]]));
 const today = () => dateKey(new Date());
 const now = () => new Date().toISOString();
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -101,11 +100,11 @@ const saveAccount = db.prepare(`
 db.exec('BEGIN IMMEDIATE');
 try {
   if (!setting.get('initialized')) {
-    putMember.run('family', 'Whole family', allColors[0]);
+    putMember.run('family', 'Whole family', defaultColours[0]);
     if (demo) {
-      putMember.run('parent1', 'Alex', allColors[1]);
-      putMember.run('parent2', 'Jordan', allColors[2]);
-      putMember.run('child1', 'Sam', allColors[3]);
+      putMember.run('parent1', 'Alex', defaultColours[1]);
+      putMember.run('parent2', 'Jordan', defaultColours[2]);
+      putMember.run('child1', 'Sam', defaultColours[3]);
       const first = today().slice(0, 7) + '-01';
       const sample = [
         ['event', 'School club', 1, 1, '15:30', '16:30', ['child1']],
@@ -130,8 +129,11 @@ try {
     }
     setOnce.run('initialized', '1');
   }
-  const updateColor = db.prepare('UPDATE members SET color = ? WHERE color = ?');
-  for (const [before, after] of colorUpgrades) updateColor.run(after, before);
+  if (!setting.get('bright_member_colours')) {
+    const updateColor = db.prepare('UPDATE members SET color = ? WHERE color = ?');
+    for (const [before, after] of colorUpgrades) updateColor.run(after, before);
+    setOnce.run('bright_member_colours', '1');
+  }
   const mode = selectMembers.all().some(member => member.id === 'parent1') ? 'demo' : 'household';
   if (demo !== (mode === 'demo')) throw new Error('Use separate storage directories for demo and household data.');
   if (lookupAccount.get(ownerUsername)) throw new Error('The owner username conflicts with an existing member login.');
@@ -643,8 +645,8 @@ async function handle(request, response) {
     const existing = members();
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (method === 'PUT' && !existing.some(member => member.id === id)) throw new RequestError(404, 'Member not found.');
-    const color = colorUpgrades.get(body.color) || body.color;
-    if (!name || name.length > 28 || !allColors.includes(color)) throw new RequestError(400, 'Enter a name of up to 28 characters and choose a colour.');
+    const color = normaliseColour(body.color);
+    if (!name || name.length > 28 || !color) throw new RequestError(400, 'Enter a name of up to 28 characters and choose a colour.');
     if (existing.some(member => member.id !== id && member.color === color)) throw new RequestError(400, 'That colour is already in use.');
     putMember.run(id, name, color);
     return respond(response, { id, name, color });
