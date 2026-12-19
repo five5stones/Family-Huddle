@@ -9,6 +9,7 @@ import { defaultColours, normaliseColour } from './public/colors.js';
 import { makeHousehold } from './household.js';
 import { receiptOCR } from './receipt-ocr.js';
 import { parseCalendarImport } from './calendar-import.js';
+import { widgetRoutes } from './widgets.js';
 import { applyPendingRestore, backupManager } from './backups.js';
 import { expandEntries, occurrenceDate, recurrenceIndex, repeatOptions } from './public/recurrence.js';
 
@@ -82,7 +83,7 @@ const owner = { username: ownerUsername, role: 'owner', memberId: null };
 const sessionSeconds = 30 * 24 * 60 * 60;
 const flags = '; Path=/; HttpOnly; SameSite=Strict' + (secureCookie ? '; Secure' : '');
 const lookupSession = db.prepare(`
-  SELECT sessions.member_id, sessions.owner_key, member_accounts.username
+  SELECT sessions.member_id, sessions.owner_key, sessions.expires_at, member_accounts.username
   FROM sessions LEFT JOIN member_accounts USING (member_id)
   WHERE token_digest = ? AND expires_at > ?
 `);
@@ -385,6 +386,8 @@ function respond(response, body, status = 200, type = 'application/json; charset
 }
 
 const household = makeHousehold(db, demo, today);
+const handleWidgets = widgetRoutes({ db, demo, digest, sessionToken, lookupSession, ownerKey, owner, entries, members,
+  household, today, timezone, validDate, addDays, selectEntry, putEntry, seriesMutation, read: jsonBody, send: respond });
 const handleOCR = receiptOCR(db, demo);
 const backups = backupManager({ directory, db, demo, ownerUsername, timezone, requestRestart });
 const findImport = db.prepare('SELECT 1 FROM imported_entries WHERE source_key = ?');
@@ -517,6 +520,10 @@ async function handle(request, response) {
       }
       return issueSession(response, user, sessionToken(request));
     }
+  }
+
+  if (path === '/api/v1/widgets' || path.startsWith('/api/v1/widgets/')) {
+    return handleWidgets(url, request, response, currentUser(request));
   }
 
   const feed = path.match(/^\/feed\/([a-f0-9]{64})\.ics$/);

@@ -2,6 +2,8 @@
 
 Family Huddle is a household calendar with a wall-style month view, member colours, a display-only kiosk view, and a year view for planning holidays.
 
+Android phones can use the [Family Huddle app and home-screen widgets](android/README.md) with the same self-hosted calendar and lists.
+
 ## Run with Docker
 
 Use Docker Engine with the Compose plugin. The image runs Family Huddle as a non-root user and includes Tesseract for local receipt scanning.

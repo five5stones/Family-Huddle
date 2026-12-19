@@ -1,0 +1,19 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/calendar_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="6dp" android:background="@drawable/widget_light">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:gravity="center_vertical">
+        <TextView android:id="@+id/range" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+            android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/previous" android:layout_width="30dp" android:layout_height="match_parent"
+            android:gravity="center" android:text="‹" android:contentDescription="Previous week" android:textSize="23sp"/>
+        <TextView android:id="@+id/next" android:layout_width="30dp" android:layout_height="match_parent"
+            android:gravity="center" android:text="›" android:contentDescription="Next week" android:textSize="23sp"/>
+        <TextView android:id="@+id/today" android:layout_width="43dp" android:layout_height="match_parent"
+            android:gravity="center" android:text="Today" android:textSize="10sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/add" android:layout_width="30dp" android:layout_height="match_parent"
+            android:gravity="center" android:text="+" android:contentDescription="Add event" android:textSize="22sp"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+    <TextView android:id="@+id/calendar_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:maxLines="1" android:ellipsize="end" android:textSize="10sp" android:paddingTop="2dp"/>
+</LinearLayout>

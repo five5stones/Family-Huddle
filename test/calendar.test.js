@@ -439,3 +439,97 @@ test('family profiles accept custom colours after all suggested colours are used
   assert.notEqual(readableColour('#ffff00').accent, '#ffff00');
   assert.equal(readableColour('#001122').ink, '#ffffff');
 });
+
+test('linked widgets scope credentials and update shopping and individual reminder occurrences', { timeout: 15000 }, async t => {
+  const { createHash, randomBytes } = await import('node:crypto');
+  const { addDays } = await import('../calendar.js');
+  const base = await startPrivateServer(t);
+  const widget = '/api/v1/widgets';
+  const call = (path, method = 'GET', body, credential) => fetch(base + path, {
+    method,
+    headers: { ...credential, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const session = async (username, password) => {
+    const response = await call('/session', 'POST', { username, password });
+    assert.equal(response.status, 200);
+    return { Cookie: response.headers.get('set-cookie').split(';')[0] };
+  };
+  const owner = await session('owner', 'integration-test-password');
+  const web = (path, method, body) => call(path, method, body, owner);
+  const person = await (await web('/api/members', 'POST', { name: 'Sam', color: '#a25477' })).json();
+  await web('/api/members/' + person.id + '/login', 'PUT', { username: 'sam', password: 'widget-member-password' });
+  const member = await session('sam', 'widget-member-password');
+  const verifier = randomBytes(32).toString('hex');
+  const challenge = createHash('sha256').update(verifier).digest('hex');
+  assert.equal((await call(widget + '/pair/approve', 'POST', { challenge })).status, 401);
+  assert.equal((await call(widget + '/pair/exchange', 'POST', { verifier })).status, 404);
+  assert.equal((await call(widget + '/pair/approve', 'POST', { challenge }, member)).status, 200);
+  const exchanged = await call(widget + '/pair/exchange', 'POST', { verifier });
+  assert.equal(exchanged.status, 200);
+  assert.equal(exchanged.headers.get('cache-control'), 'no-store');
+  const { token, username, expires } = await exchanged.json();
+  assert.equal(username, 'sam');
+  assert.ok(expires > Date.now());
+  assert.equal((await call(widget + '/pair/exchange', 'POST', { verifier })).status, 404);
+  const auth = { Authorization: 'Bearer ' + token };
+  const native = (path, method, body) => call(widget + path, method, body, auth);
+  assert.equal((await call('/api/calendar', 'GET', null, auth)).status, 401);
+  assert.equal((await call(widget + '/calendar', 'GET', null, member)).status, 401);
+  assert.equal((await native('/profile')).status, 200);
+  const profile = await (await native('/profile')).json();
+  assert.equal(profile.memberId, person.id);
+  assert.equal(profile.timezone, 'Europe/London');
+  assert.equal((await native('/calendar?from=2000-01-01&to=2029-01-01')).status, 400);
+
+  const today = profile.today;
+  const yesterday = addDays(today, -1);
+  const tomorrow = addDays(today, 1);
+  const series = await (await web('/api/entries', 'POST', {
+    title: 'Feed the cat', kind: 'reminder', date: yesterday, people: ['family'], repeat: { frequency: 'daily' }
+  })).json();
+  await web('/api/entries', 'POST', { title: 'School break', kind: 'holiday', date: yesterday, endDate: tomorrow, people: [person.id] });
+  await web('/api/entries', 'POST', { title: 'Private note omitted', kind: 'reminder', date: today, people: ['family'], notes: 'private note' });
+  const week = async () => (await (await native('/calendar?' + new URLSearchParams({ from: today, to: tomorrow, member: person.id }))).json()).entries;
+  assert.ok((await week()).some(item => item.kind === 'holiday' && item.date === yesterday && item.endDate === tomorrow));
+  assert.ok((await week()).every(item => !('notes' in item)));
+  const task = (await week()).find(item => item.seriesId === series.id && item.originalDate === today);
+  const command = { checked: true, previous: false, version: task.version, occurrence: today };
+  assert.equal((await native('/tasks/' + series.id, 'PATCH', command)).status, 200);
+  assert.equal((await native('/tasks/' + series.id, 'PATCH', command)).status, 200);
+  assert.equal((await week()).find(item => item.seriesId === series.id && item.originalDate === today).checked, true);
+  assert.equal((await week()).find(item => item.seriesId === series.id && item.originalDate === tomorrow).checked, false);
+  assert.equal((await native('/tasks/' + series.id, 'PATCH', { ...command, checked: false, previous: true })).status, 409);
+
+  const house = '/api/household';
+  const list = await (await web(house + '/lists', 'POST', { name: 'Weekly', kind: 'shopping' })).json();
+  const listPath = house + '/lists/' + list.id;
+  const item = await (await web(listPath + '/rows', 'POST', { name: 'Milk', quantity: '2 cartons', offers: [] })).json();
+  const listURL = '/shopping?list=' + list.id + '&done=1';
+  const shopRow = '/shopping/' + list.id + '/' + item.id;
+  assert.equal((await (await native(listURL)).json()).remaining, 1);
+  assert.equal((await native(shopRow, 'PATCH', { checked: true, previous: false, version: 'stale' })).status, 409);
+  assert.equal((await native(shopRow, 'PATCH', { checked: true, previous: false, version: item.version })).status, 200);
+  assert.equal((await (await native(listURL)).json()).rows[0].checked, true);
+  assert.equal((await (await web(house)).json()).lists.find(row => row.id === list.id).rows[0].checked, true);
+  assert.equal((await (await native('/prices')).json()).current.total, null);
+  const receipt = (date, price) => ({ store: 'Tesco', purchasedOn: date, total: price, prices: [{ id: item.id, price, type: 'regular' }] });
+  assert.equal((await web(listPath + '/receipt', 'POST', receipt(addDays(today, -31), 185))).status, 200);
+  assert.equal((await web(listPath + '/receipt', 'POST', receipt(today, 215))).status, 200);
+  assert.equal((await web(house + '/basket', 'PUT', { items: [{ id: item.productId, quantity: 2 }] })).status, 200);
+  const prices = await (await native('/prices')).json();
+  assert.equal(prices.current.total, 215);
+  assert.equal(prices.previous.total, null);
+  assert.equal(prices.changes[0].name, 'Milk');
+  assert.equal(prices.changes[0].difference, 30);
+  assert.equal(prices.changes[0].percentage.toFixed(1), '16.2');
+  assert.equal(prices.basket[0].difference, 60);
+
+  const devices = await (await call(widget + '/devices', 'GET', undefined, member)).json();
+  assert.equal(devices.length, 1);
+  assert.deepEqual(await (await web(widget + '/devices')).json(), []);
+  await web(widget + '/devices/' + devices[0].id, 'DELETE');
+  assert.equal((await native('/profile')).status, 200);
+  await call('/session', 'DELETE', undefined, member);
+  assert.equal((await native('/profile')).status, 401);
+});
