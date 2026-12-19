@@ -1,0 +1,23 @@
+FROM node:24-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates tesseract-ocr tesseract-ocr-eng tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 -o node -g node /var/lib/family-huddle
+
+WORKDIR /app
+COPY package.json server.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js ./
+COPY public/ ./public/
+RUN chmod -R a=rX /app
+
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=3000 \
+    HUDDLE_DATA_DIR=/var/lib/family-huddle
+
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + process.env.PORT + '/session').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+
+CMD ["node", "server.js"]

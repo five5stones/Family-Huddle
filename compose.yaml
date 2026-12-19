@@ -1,0 +1,23 @@
+services:
+  family-huddle:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      HUDDLE_PASSWORD: ${HUDDLE_PASSWORD:?Set HUDDLE_PASSWORD in .env}
+      HUDDLE_OWNER_USERNAME: ${HUDDLE_OWNER_USERNAME:-owner}
+      HUDDLE_TIMEZONE: ${HUDDLE_TIMEZONE:-Europe/London}
+      HUDDLE_SECURE_COOKIE: ${HUDDLE_SECURE_COOKIE:-1}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      HUDDLE_OCR_MODEL: ${HUDDLE_OCR_MODEL:-}
+      HUDDLE_OCR_ENCRYPTION_KEY: ${HUDDLE_OCR_ENCRYPTION_KEY:-}
+    ports:
+      - "${HUDDLE_BIND_IP:-127.0.0.1}:${HUDDLE_PORT:-3000}:3000"
+    volumes:
+      - huddle-data:/var/lib/family-huddle
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+
+volumes:
+  huddle-data:

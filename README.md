@@ -2,6 +2,54 @@
 
 Family Huddle is a household calendar with a wall-style month view, member colours, a display-only kiosk view, and a year view for planning holidays.
 
+## Run with Docker
+
+Use Docker Engine with the Compose plugin. The image runs Family Huddle as a non-root user and includes Tesseract for local receipt scanning.
+
+### Home server or VPS with HTTPS
+
+Clone this repository on your server. From the checkout:
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env`. Set `HUDDLE_PASSWORD` to a strong password of 12–256 characters and leave `HUDDLE_SECURE_COOKIE=1`. The first user signs in as `owner` unless you set `HUDDLE_OWNER_USERNAME`. The default household time zone is `Europe/London`.
+
+**If you already run a reverse proxy**, start Family Huddle and route your HTTPS hostname to `127.0.0.1:3000` on the Docker host:
+
+```sh
+docker compose up -d --build
+```
+
+If your proxy is another container, connect it to the Family Huddle Compose network and route to `family-huddle:3000`.
+
+**If you want the included Caddy proxy**, set `HUDDLE_DOMAIN` in `.env` to your hostname. Point that hostname at the server and allow Caddy to receive traffic on TCP ports 80 and 443. Then run:
+
+```sh
+docker compose -f compose.yaml -f compose.https.yaml up -d --build
+```
+
+Open `https://your-hostname`. Caddy can obtain a public certificate when the domain and ports are reachable. For a LAN-only hostname, use an HTTPS proxy whose certificate your household devices trust. An external service such as Fastmail needs to be able to reach your HTTPS calendar feed.
+
+### Local HTTP test
+
+Leave `HUDDLE_BIND_IP=127.0.0.1` and set `HUDDLE_SECURE_COOKIE=0` in `.env`. Run `docker compose up -d --build` and open `http://127.0.0.1:3000` on the Docker host. Set the cookie back to `1` when switching to HTTPS.
+
+### Data, updates and backups
+
+The `huddle-data` volume holds the household SQLite database. Keep one Family Huddle container per data volume. Use `docker compose ps` to check health, and `docker compose logs -f family-huddle` to see startup logs. When using the Caddy override, use both Compose files for lifecycle commands.
+
+To update, pull the latest code and repeat the same `up -d --build` command. The data volume survives rebuilds and normal `down` operations. Back up the database before upgrades. This example makes a consistent archive while the app is stopped:
+
+```sh
+docker compose stop family-huddle
+docker compose run --rm -T --no-deps --entrypoint tar family-huddle -C /var/lib/family-huddle -czf - . > family-huddle-backup.tar.gz
+docker compose start family-huddle
+```
+
+Keep your `.env` and backup private. If you store OpenRouter settings through **Scan settings**, keep the matching `HUDDLE_OCR_ENCRYPTION_KEY` with your recovery configuration. The optional OpenRouter variables are listed in `.env.example`.
+
 ## Run it
 
 Use Node.js 24 or later. No package installation is needed.

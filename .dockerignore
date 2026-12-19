@@ -1,0 +1,11 @@
+**
+!package.json
+!server.js
+!calendar.js
+!calendar-import.js
+!household.js
+!prices.js
+!receipt-ocr.js
+!two-factor.js
+!public/
+!public/**

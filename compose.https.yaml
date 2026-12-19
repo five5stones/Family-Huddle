@@ -1,0 +1,21 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      family-huddle:
+        condition: service_healthy
+    environment:
+      NO_PROXY: "family-huddle,localhost,127.0.0.1,::1,${NO_PROXY:-}"
+      HUDDLE_DOMAIN: ${HUDDLE_DOMAIN:?Set HUDDLE_DOMAIN in .env for HTTPS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
