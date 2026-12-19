@@ -1,6 +1,7 @@
 import { normaliseColour, readableColour, suggestColour } from './colors.js';
 import { birthdayOccurrence } from './birthdays.js';
 import { setupLists } from './lists.js';
+import { openBackups } from './backups.js';
 import { expandEntries, repeatOptions } from './recurrence.js';
 
 const $ = selector => document.querySelector(selector);
@@ -791,6 +792,11 @@ $('#mobile-share').onclick = () => {
 };
 $('#mobile-sign-out').onclick = () => $('#sign-out').click();
 $('#security').onclick = openSecurity;
+$('#backups').onclick = () => openBackups({ api, html, closeButton, toast });
+$('#mobile-backups').onclick = () => {
+  $('#menu-dialog').close();
+  $('#backups').click();
+};
 $('#mobile-security').onclick = () => {
   $('#menu-dialog').close();
   openSecurity();
@@ -896,6 +902,7 @@ async function start() {
   $('#mobile-share').hidden = !owner;
   $('#import-calendar').hidden = !owner;
   $('#mobile-import').hidden = !owner;
+  $('#backups').hidden = $('#mobile-backups').hidden = !owner || session.demo || kiosk;
   for (const selector of ['#sign-out', '#mobile-sign-out', '#security', '#mobile-security']) {
     $(selector).hidden = session.demo || kiosk || !session.signedIn;
   }

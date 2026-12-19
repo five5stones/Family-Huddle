@@ -425,3 +425,14 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 #member-form input[type=color] { width: 65px; height: 39px; padding: 3px; cursor: pointer; }
 #member-form [name=hex] { width: 105px; height: 39px; font-family: ui-monospace, monospace; }
 .member-colour .colour-preview { width: 39px; height: 39px; font-size: 14px; }
+.backup-section { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+.backup-inline { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+#backup-dialog .backup-check { display: flex; align-items: center; gap: 5px; }
+.backup-folder-list { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.backup-files { list-style: none; padding: 0; margin: 7px 0; max-height: 24dvh; overflow: auto; }
+.backup-files li { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line); }
+.backup-files li > div { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.backup-files small { display: block; color: var(--muted); }
+.backup-link { color: var(--accent); text-decoration: underline; }
+.cron-input { font-family: ui-monospace, monospace; }
+#backup-status { min-height: 1em; }

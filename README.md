@@ -40,6 +40,14 @@ Leave `HUDDLE_BIND_IP=127.0.0.1` and set `HUDDLE_SECURE_COOKIE=0` in `.env`. Run
 
 The `huddle-data` volume holds the household SQLite database. Keep one Family Huddle container per data volume. Use `docker compose ps` to check health, and `docker compose logs -f family-huddle` to see startup logs. When using the Caddy override, use both Compose files for lifecycle commands.
 
+Sign in as the owner and open **Backups** in the sidebar or under **More** on mobile. Choose a folder under the backup mount, then use **Back up now** or save a five-field cron schedule. For example, `0 3 * * *` runs daily at 03:00 and `0 3 * * 0` runs on Sundays at 03:00. The scheduler uses the household time zone and runs while Family Huddle is up. It skips missed runs while offline.
+
+By default the destination is the separate `huddle-backups` Docker volume. To send the files to a host folder, USB drive or mounted NAS share, set `HUDDLE_BACKUP_MOUNT` in `.env` to an existing directory writable by the container's UID 1000 and recreate the container. You can select subfolders inside that mount in the app. Keep a copy off the host for recovery if the host fails. The app keeps snapshots until you remove them.
+
+To restore, select **Review restore** beside a saved snapshot or upload a `.sqlite` snapshot. Check the details and type **RESTORE**. The app replaces the household database, clears active sessions and restarts under Docker. A copy of the previous database is saved in the live data volume and can be downloaded from **Backups** after you sign in again. The host's owner password and environment settings continue to apply. Run the start command again after a restore if you're running the app directly in a terminal.
+
+The GUI restores standalone `.sqlite` snapshots created by the backup screen. Keep Docker volume archives and the environment configuration as a separate disaster-recovery copy. For a non-Docker installation, set `HUDDLE_BACKUP_ROOT` to an existing backup directory or use the default `backups` subfolder of the data directory.
+
 To update, pull the latest code and repeat the same `up -d --build` command. The data volume survives rebuilds and normal `down` operations. Back up the database before upgrades. This example makes a consistent archive while the app is stopped:
 
 ```sh

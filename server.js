@@ -9,6 +9,7 @@ import { defaultColours, normaliseColour } from './public/colors.js';
 import { makeHousehold } from './household.js';
 import { receiptOCR } from './receipt-ocr.js';
 import { parseCalendarImport } from './calendar-import.js';
+import { applyPendingRestore, backupManager } from './backups.js';
 import { expandEntries, occurrenceDate, recurrenceIndex, repeatOptions } from './public/recurrence.js';
 
 const demo = process.argv.includes('--demo');
@@ -25,6 +26,7 @@ process.env.TZ = timezone;
 const secureCookie = (process.env.HUDDLE_SECURE_COOKIE ?? (demo ? '0' : '1')) === '1';
 const directory = resolve(process.env.HUDDLE_DATA_DIR || (demo ? 'data/demo' : 'data/household'));
 mkdirSync(directory, { recursive: true, mode: 0o700 });
+applyPendingRestore(directory, demo, ownerUsername);
 const db = new DatabaseSync(resolve(directory, 'huddle.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -384,6 +386,7 @@ function respond(response, body, status = 200, type = 'application/json; charset
 
 const household = makeHousehold(db, demo, today);
 const handleOCR = receiptOCR(db, demo);
+const backups = backupManager({ directory, db, demo, ownerUsername, timezone, requestRestart });
 const findImport = db.prepare('SELECT 1 FROM imported_entries WHERE source_key = ?');
 const rememberImport = db.prepare('INSERT INTO imported_entries VALUES (?, ?)');
 
@@ -461,6 +464,7 @@ const assets = new Map([
   ['/recurrence.js', ['recurrence.js', 'text/javascript; charset=utf-8']],
   ['/birthdays.js', ['birthdays.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/backups.js', ['backups.js', 'text/javascript; charset=utf-8']],
   ['/colors.js', ['colors.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
 ].map(([url, [file, type]]) => [url, [readFileSync(new URL('./public/' + file, import.meta.url)), type]]));
@@ -478,6 +482,7 @@ function limitedCalendar(url, member) {
 }
 
 async function handle(request, response) {
+  if (backups.restarting) throw new RequestError(503, 'Family Huddle is restarting to restore a backup.');
   const { method } = request;
   const url = new URL(request.url, 'http://localhost');
   const path = url.pathname;
@@ -540,6 +545,10 @@ async function handle(request, response) {
 
   const user = currentUser(request);
   if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+  if (path === '/api/backups' || path.startsWith('/api/backups/')) {
+    if (user.role !== 'owner') throw new RequestError(403, 'Only the household owner can manage backups.');
+    return backups.handle(url, request, response, jsonBody, respond);
+  }
   if (path.startsWith('/session/two-factor')) return twoFactorSettings(request, response, path, method, user);
   const ownerRoute = path === '/api/members' || path.startsWith('/api/members/') ||
     path === '/api/access' || path.startsWith('/api/access/');
@@ -683,6 +692,17 @@ const server = createServer((request, response) => {
     else response.end();
   });
 });
+function requestRestart() {
+  backups.stop();
+  const timeout = setTimeout(() => server.closeAllConnections(), 10000);
+  timeout.unref();
+  server.close(() => {
+    clearTimeout(timeout);
+    db.close();
+    process.exit(0);
+  });
+}
+
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '0.0.0.0', () => {
   console.log('Family Huddle listening on port ' + server.address().port + (demo ? ' (demo)' : ''));
 });

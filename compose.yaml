@@ -15,9 +15,11 @@ services:
       - "${HUDDLE_BIND_IP:-127.0.0.1}:${HUDDLE_PORT:-3000}:3000"
     volumes:
       - huddle-data:/var/lib/family-huddle
+      - "${HUDDLE_BACKUP_MOUNT:-huddle-backups}:/var/lib/family-huddle-backups"
     read_only: true
     tmpfs:
       - /tmp:mode=1777
 
 volumes:
   huddle-data:
+  huddle-backups:

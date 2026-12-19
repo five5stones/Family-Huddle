@@ -3,17 +3,18 @@ FROM node:24-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tesseract-ocr tesseract-ocr-eng tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 -o node -g node /var/lib/family-huddle
+    && install -d -m 0700 -o node -g node /var/lib/family-huddle /var/lib/family-huddle-backups
 
 WORKDIR /app
-COPY package.json server.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js ./
+COPY package.json server.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js backups.js ./
 COPY public/ ./public/
 RUN chmod -R a=rX /app
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
-    HUDDLE_DATA_DIR=/var/lib/family-huddle
+    HUDDLE_DATA_DIR=/var/lib/family-huddle \
+    HUDDLE_BACKUP_ROOT=/var/lib/family-huddle-backups
 
 USER node
 EXPOSE 3000
