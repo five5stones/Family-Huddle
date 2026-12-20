@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.graphics.ColorUtils
@@ -28,10 +29,7 @@ internal fun dark(context: Context, config: JSONObject): Boolean = when (config.
 class CalendarReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { draw(context, it) }
-        if (State(context).connection() != null) {
-            WidgetWork.schedule(context)
-            WidgetWork.refresh(context)
-        }
+        WidgetWork.refreshFromLifecycle(context)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
@@ -57,7 +55,14 @@ class CalendarReceiver : AppWidgetProvider() {
             "next" -> config.put("cursor", week(config, state.zone).first.plusWeeks(1).toString())
             "today" -> config.remove("cursor")
             "refresh" -> {
-                if (state.connection() != null) WidgetWork.refresh(context)
+                if (state.connection() != null) {
+                    val path = widgetPath(WidgetKind.CALENDAR, config, state.zone)
+                    if (state.snapshot(id, path) == null) {
+                        state.status(id, "Refreshing week…")
+                        draw(context, id)
+                    }
+                    WidgetWork.refresh(context)
+                }
                 return
             }
             else -> return
@@ -90,8 +95,7 @@ class CalendarReceiver : AppWidgetProvider() {
             val data = saved?.optJSONObject("data")
             val connected = state.connection() != null
             val options = manager.getAppWidgetOptions(id)
-            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
-            val lanes = calendarLanes(height, context.resources.configuration.fontScale)
+            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: 160
             val night = dark(context, config)
             val events = data?.objects("entries").orEmpty().mapNotNull { entry ->
                 runCatching { DayEvent(entry.getString("id"), LocalDate.parse(entry.getString("date")),
@@ -108,6 +112,7 @@ class CalendarReceiver : AppWidgetProvider() {
                 else -> ""
             }
             val agenda = config.optBoolean("agenda")
+            val lanes = calendarLanes(height, context.resources.configuration.fontScale, status.isNotEmpty())
             val frame = CalendarFrame(id, range.first, today, night, connected, agenda, lanes, events, status)
             if (!lastFrame.changed(frame)) return@synchronized
             manager.updateAppWidget(id, render(context, frame))
@@ -137,9 +142,14 @@ class CalendarReceiver : AppWidgetProvider() {
             view.setOnClickPendingIntent(R.id.add, if (frame.connected) widgetOpen(context, "add-event", activeDate.toString()) else widgetOpen(context, "settings"))
             view.setOnClickPendingIntent(R.id.range, widgetOpen(context, if (frame.connected) "day" else "settings", activeDate.toString()))
             view.removeAllViews(R.id.calendar_rows)
-            fun row() = RemoteViews(context.packageName, R.layout.calendar_row)
+            var rowPosition = 0
+            fun addChild(parent: RemoteViews, container: Int, child: RemoteViews, position: Int) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) parent.addStableView(container, child, position)
+                else parent.addView(container, child)
+            }
+            fun row() = RemoteViews(context.packageName, R.layout.calendar_row).apply { removeAllViews(R.id.row) }
             fun cell(row: RemoteViews, width: Int, text: String, label: String, size: Float, background: Int, foreground: Int,
-                edge: Int = Color.TRANSPARENT, click: PendingIntent? = null, center: Boolean = false) {
+                edge: Int = Color.TRANSPARENT, click: PendingIntent? = null, center: Boolean = false, position: Int = 0) {
                 val item = RemoteViews(context.packageName, resources[width - 1])
                 item.setTextViewText(R.id.chip, text)
                 item.setContentDescription(R.id.chip, label)
@@ -149,9 +159,9 @@ class CalendarReceiver : AppWidgetProvider() {
                 item.setInt(R.id.chip, "setBackgroundColor", background)
                 item.setInt(R.id.edge, "setBackgroundColor", edge)
                 if (click != null) item.setOnClickPendingIntent(R.id.cell, click)
-                row.addView(R.id.row, item)
+                addChild(row, R.id.row, item, position)
             }
-            fun drawRow(row: RemoteViews) = view.addView(R.id.calendar_rows, row)
+            fun drawRow(row: RemoteViews) = addChild(view, R.id.calendar_rows, row, rowPosition++)
 
             for ((index, heading) in headings.withIndex()) {
                 val date = range.first.plusDays(index.toLong())
@@ -179,28 +189,28 @@ class CalendarReceiver : AppWidgetProvider() {
                 }
             } else {
                 val layout = weekLayout(range.first, events, lanes)
-                fun spacer(row: RemoteViews, width: Int) {
-                    if (width > 0) cell(row, width, " ", "", 12f, Color.TRANSPARENT, ink)
+                fun spacer(row: RemoteViews, first: Int, end: Int) {
+                    if (end > first) cell(row, end - first, " ", "", 12f, Color.TRANSPARENT, ink, position = first)
                 }
                 layout.rows.forEach { line ->
                     val row = row()
                     var position = 0
                     line.forEach { span ->
-                        spacer(row, span.first - position)
+                        spacer(row, position, span.first)
                         val hue = runCatching { Color.parseColor(span.event.color) }.getOrDefault(accent)
                         val title = (if (span.carryIn) "‹ " else "") + span.event.title + if (span.carryOut) " ›" else ""
                         cell(row, span.last - span.first + 1, title, span.event.title, 12f,
-                            ColorUtils.blendARGB(base, hue, .24f), ink, hue, eventLink(context, span.event, range))
+                            ColorUtils.blendARGB(base, hue, .24f), ink, hue, eventLink(context, span.event, range), position = span.first)
                         position = span.last + 1
                     }
-                    spacer(row, 7 - position)
+                    spacer(row, position, 7)
                     drawRow(row)
                 }
                 if (layout.hidden.any { it > 0 }) {
                     val row = row()
                     layout.hidden.forEachIndexed { index, count ->
                         cell(row, 1, if (count > 0) "+$count" else " ", if (count > 0) "$count more entries" else "",
-                            11f, Color.TRANSPARENT, accent, click = widgetOpen(context, "day", range.first.plusDays(index.toLong()).toString()), center = true)
+                            11f, Color.TRANSPARENT, accent, click = widgetOpen(context, "day", range.first.plusDays(index.toLong()).toString()), center = true, position = index)
                     }
                     drawRow(row)
                 }

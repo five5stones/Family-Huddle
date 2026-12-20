@@ -7,6 +7,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,6 +64,23 @@ class CalendarWidgetTest {
         assertEquals(2, rows.childCount)
         assertEquals("Holiday", rows.getChildAt(0).findViewById<TextView>(R.id.chip).text.toString())
         assertEquals("Appointment", rows.getChildAt(1).findViewById<TextView>(R.id.chip).text.toString())
+    }
+
+    @Test fun reapplyingAnUpdatedWeekReusesTheLauncherRows() {
+        val context = RuntimeEnvironment.getApplication()
+        val event = DayEvent("holiday", first, first.plusDays(2), "", "Holiday", "#51418b")
+        val connected = disconnected.copy(connected = true, events = listOf(event), status = "")
+        val widget = CalendarReceiver.render(context, connected).apply(context, FrameLayout(context))
+        val rows = widget.findViewById<LinearLayout>(R.id.calendar_rows)
+        val firstRow = rows.getChildAt(0)
+        val heading = widget.findViewById<TextView>(R.id.calendar_date_1)
+        CalendarReceiver.render(context, connected.copy(events = listOf(event.copy(title = "Family holiday"))))
+            .reapply(context, widget)
+
+        assertSame(heading, widget.findViewById<TextView>(R.id.calendar_date_1))
+        assertSame(firstRow, rows.getChildAt(0))
+        assertEquals(1, rows.childCount)
+        assertEquals("Family holiday", firstRow.findViewById<TextView>(R.id.chip).text.toString())
     }
 
     @Test fun repeatedLauncherCallbacksReuseThePreviousFrame() {

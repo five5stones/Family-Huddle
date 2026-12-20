@@ -106,6 +106,11 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    override fun onStart() {
+        super.onStart()
+        WidgetWork.refreshFromLifecycle(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

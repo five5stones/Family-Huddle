@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.GlanceAppWidget
@@ -93,6 +94,7 @@ internal object WidgetWork {
     private const val manual = "huddle-widget-refresh"
     private const val expiry = "huddle-widget-expiry"
     val mutex = Mutex()
+    private var lastAutomaticRefresh: Long? = null
 
     fun installed(context: Context): List<Pair<WidgetKind, Int>> {
         val manager = AppWidgetManager.getInstance(context)
@@ -109,6 +111,7 @@ internal object WidgetWork {
             return
         }
         val request = PeriodicWorkRequestBuilder<SnapshotWorker>(state.interval.toLong(), TimeUnit.MINUTES)
+            .setInitialDelay(state.interval.toLong(), TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .addTag("huddle-widgets").build()
         work.enqueueUniquePeriodicWork(periodic, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -122,10 +125,23 @@ internal object WidgetWork {
         WorkManager.getInstance(context).cancelAllWorkByTag("huddle-widgets")
     }
 
-    fun refresh(context: Context) {
+    fun refresh(context: Context, afterCurrent: Boolean = true) {
         val request = OneTimeWorkRequestBuilder<SnapshotWorker>()
             .setInitialDelay(350, TimeUnit.MILLISECONDS).addTag("huddle-widgets").build()
-        WorkManager.getInstance(context).enqueueUniqueWork(manual, ExistingWorkPolicy.REPLACE, request)
+        // Explicit requests may change the date/filter while a worker is downloading.
+        // Queue another pass for them; never cancel a download already in progress.
+        val policy = if (afterCurrent) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(context).enqueueUniqueWork(manual, policy, request)
+    }
+
+    @Synchronized
+    fun refreshFromLifecycle(context: Context) {
+        if (State(context).connection() == null || installed(context).isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAutomaticRefresh?.let { now - it < 30_000 } == true) return
+        lastAutomaticRefresh = now
+        schedule(context)
+        refresh(context, afterCurrent = false)
     }
 
     fun mutate(context: Context, id: Int, path: String, body: JSONObject) {
@@ -209,8 +225,15 @@ class SnapshotWorker(app: Context, params: WorkerParameters) : CoroutineWorker(a
                     if (!state.status(id).startsWith("Update failed")) state.status(id, "")
                 }.onFailure { error ->
                     if (error is HttpProblem && error.status == 401) state.clear(connection)
-                    else if (state.connection() == connection) state.status(id,
-                        if (error is HttpProblem) error.message.orEmpty() else "Offline · saved data")
+                    else if (state.connection() == connection) {
+                        val status = when {
+                            error is HttpProblem && (error.status == 404 || error.status in 300..399) -> "Widget API unavailable · tap to retry"
+                            error is HttpProblem -> error.message ?: "Refresh failed · tap to retry"
+                            state.snapshot(id, path) != null -> "Offline · showing saved data"
+                            else -> "Couldn’t load data · tap to retry"
+                        }
+                        state.status(id, status)
+                    }
                 }
             }
             WidgetWork.draw(context)

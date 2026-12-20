@@ -44,8 +44,10 @@ internal class CalendarFrames {
     fun forget(id: Int) { frames.remove(id) }
 }
 
-internal fun calendarLanes(height: Int, fontScale: Float): Int {
+internal fun calendarLanes(height: Int, fontScale: Float, showsStatus: Boolean): Int {
     val scale = fontScale.coerceAtLeast(1f)
-    // Reserve room for the header, the two-line dates, and overflow/status.
-    return ((height - 44 - maxOf(38f, 33 * scale) - 31 * scale) / maxOf(16f, 15 * scale)).toInt().coerceIn(0, 8)
+    val rowHeight = maxOf(16f, 17 * scale)
+    val statusHeight = if (showsStatus) 15 * scale else 0f
+    // Reserve room for the header, date labels and one overflow row.
+    return ((height - 44 - maxOf(38f, 33 * scale) - statusHeight) / rowHeight - 1).toInt().coerceIn(0, 8)
 }

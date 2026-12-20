@@ -13,6 +13,11 @@ class CalendarLayoutTest {
     private fun event(id: String, from: Long, to: Long = from, time: String = "") =
         DayEvent(id, monday.plusDays(from), monday.plusDays(to), time, id, "#51418b")
 
+    @Test fun defaultLauncherHeightLeavesAnEventRowWhenTheWeekHasLoaded() {
+        assertTrue(calendarLanes(122, 1f, showsStatus = false) >= 1)
+        assertTrue(calendarLanes(122, 1f, showsStatus = true) < calendarLanes(122, 1f, showsStatus = false))
+    }
+
     @Test fun emptyWeekHasNoHiddenEntries() {
         assertEquals(List(7) { 0 }, weekLayout(monday, emptyList(), 4).hidden)
     }
