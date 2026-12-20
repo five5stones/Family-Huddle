@@ -138,6 +138,15 @@ export function makeHousehold(db, demo, today) {
 
   return {
     birthdays, getReport: book.reports,
+    widgetOptions() {
+      return { lists: lists.all().filter(list => list.kind === 'shopping').map(({ id, name }) => ({ id, name })),
+        stores: book.activeStores().map(({ id, name }) => ({ id, name })) };
+    },
+    widgetShopping(id) {
+      const list = id ? getList.get(id) : lists.all().find(item => item.kind === 'shopping');
+      if (list?.kind !== 'shopping') return null;
+      return { ...list, rows: listRows.all(list.id).map(row => JSON.parse(row.payload)) };
+    },
     birthdaySeries(year) {
       return birthdays().map(birthday => calendarBirthday(birthday, year)).filter(Boolean);
     },
@@ -323,6 +332,10 @@ export function makeHousehold(db, demo, today) {
         }
         if (rowId && method === 'PATCH') {
           if (list.kind === 'shopping' && typeof body.checked === 'boolean') {
+            if (user.role === 'widget' && previous.checked !== body.checked &&
+                (previous.version !== body.version || previous.checked !== body.previous)) {
+              invalid('This shopping item changed. Refresh the widget.', 409);
+            }
             if (body.checked && !previous.checked) previous.checkedAt = new Date().toISOString();
             if (!body.checked) delete previous.checkedAt;
             previous.checked = body.checked;

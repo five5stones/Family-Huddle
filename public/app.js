@@ -11,6 +11,10 @@ const listsPage = location.pathname === '/lists';
 const mobileLayout = matchMedia('(max-width: 760px)');
 const mobile = () => mobileLayout.matches && !kiosk;
 const addButton = $('#new');
+const link = new URLSearchParams(location.search);
+const pairing = location.hash.match(/^#widget-pair=([a-f0-9]{64})$/)?.[1];
+if (pairing) history.replaceState(null, '', location.pathname + location.search);
+let openedLink = false;
 const addLabel = planner ? 'New holiday' : 'New entry';
 const kinds = { event: 'Event', reminder: 'Reminder', holiday: 'Holiday strip' };
 let listTools;
@@ -284,10 +288,10 @@ function entryURL(item) {
   return item.seriesId ? '/api/series/' + item.seriesId + '/' + item.originalDate : '/api/entries/' + item.id;
 }
 
-function openEntry(item) {
+function openEntry(item, initialKind) {
   const dialog = $('#entry-dialog');
   const editing = Boolean(item);
-  const value = item || { kind: planner ? 'holiday' : 'event', title: '', date: selected, endDate: selected, time: '09:00', endTime: '10:00', people: [filter || 'family'], notes: '' };
+  const value = item || { kind: initialKind || (planner ? 'holiday' : 'event'), title: '', date: selected, endDate: selected, time: '09:00', endTime: '10:00', people: [filter || 'family'], notes: '' };
   const rule = value.repeat || {};
   const scopeOptions = '<label>Apply to<select name="scope"><option value="one">This occurrence</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>';
   const repeats = '<label>Repeat<select name="frequency"><option value="">None</option>' +
@@ -533,7 +537,20 @@ async function openSecurity() {
   try {
     const { enabled } = await api('/session/two-factor');
     renderSecurity(enabled);
-    $('#security-dialog').showModal();
+    const devices = await api('/api/v1/widgets/devices');
+    const section = document.createElement('section');
+    section.innerHTML = '<h3>Linked Android devices</h3>' +
+      (devices.length ? devices.map(device => '<p>Linked ' + html(new Date(device.created).toLocaleDateString('en-GB')) +
+        ' <button type="button" class="secondary" data-revoke="' + html(device.id) + '">Remove device</button></p>').join('') :
+        '<p class="help">No Android devices linked.</p>');
+    section.addEventListener('click', async event => {
+      const button = event.target.closest('[data-revoke]');
+      if (!button) return;
+      try { await api('/api/v1/widgets/devices/' + button.dataset.revoke, 'DELETE'); button.closest('p').remove(); toast('Device removed'); }
+      catch (error) { toast(error.message); }
+    });
+    $('#security-dialog').append(section);
+    if (!$('#security-dialog').open) $('#security-dialog').showModal();
   } catch (error) { toast(error.message); }
 }
 
@@ -892,6 +909,37 @@ signInForm.onsubmit = event => {
   });
 };
 
+function openWidgetLink() {
+  if (openedLink) return;
+  openedLink = true;
+  if (pairing && !session.demo) {
+    const dialog = $('#device-pair-dialog');
+    dialog.innerHTML = '<div class="dialog-head"><h2>Connect Android widgets</h2>' + closeButton() + '</div>' +
+      '<p>Allow the device you’re setting up to display household data and update shopping ticks and reminders as <strong>' +
+      html(session.user.username) + '</strong>?</p><div class="dialog-actions"><button type="button" class="primary" id="device-approve">Approve device</button></div>';
+    $('#device-approve').onclick = async event => {
+      event.target.disabled = true;
+      try {
+        await api('/api/v1/widgets/pair/approve', 'POST', { challenge: pairing });
+        dialog.innerHTML = '<div class="dialog-head"><h2>Device approved</h2>' + closeButton() +
+          '</div><p>Return to Widgets &amp; Settings and select Finish connection.</p>';
+      } catch (error) { event.target.disabled = false; toast(error.message); }
+    };
+    dialog.showModal();
+    return;
+  }
+  const date = link.get('date');
+  if (listsPage || kiosk || planner || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date || !['day', 'event', 'add-event', 'add-task'].includes(link.get('open'))) return;
+  selected = date;
+  month = monthOf(date);
+  render();
+  const action = link.get('open');
+  if (action === 'add-event' || action === 'add-task') openEntry(undefined, action === 'add-task' ? 'reminder' : 'event');
+  else if (action === 'event' && filteredEntries().some(item => item.id === link.get('id'))) openCalendarItem(link.get('id'));
+  else $('#day-dialog').showModal();
+}
+
 async function start() {
   session = await api('/session');
   $('#login').hidden = session.signedIn;
@@ -908,6 +956,7 @@ async function start() {
   }
   if (session.signedIn) {
     await refresh();
+    openWidgetLink();
     if (listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
   }
 }

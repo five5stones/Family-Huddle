@@ -30,7 +30,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
   const currentYear = Number(today.slice(0, 4));
   let view = Object.hasOwn(views, query.get('view')) ? query.get('view') : 'shopping';
   let data;
-  let selected = '';
+  let selected = query.get('list') || '';
   let store = '';
   let aisle = '';
   let year = currentYear;
@@ -38,7 +38,9 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
   let updating = false;
   let report;
   let reportFilters = { from: today.slice(0, 4) + '-01-01', to: today, store: '', basis: 'regular' };
-  let historyProduct = '';
+  if (view === 'reports' && /^\d{4}-\d{2}-\d{2}$/.test(query.get('from') || '') && query.get('from') <= today) reportFilters.from = query.get('from');
+  if (view === 'reports' && /^[a-f0-9-]{36}$/.test(query.get('store') || '')) reportFilters.store = query.get('store');
+  let historyProduct = /^[a-f0-9-]{36}$/.test(query.get('product') || '') ? query.get('product') : '';
   let period = 'custom';
   let reportExternal = false;
   let productQuery = '';
@@ -66,6 +68,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
       const [summary, scan] = await Promise.all([api(endpoints + '/reports?' + new URLSearchParams(reportFilters)),
         api(endpoints + '/ocr/config').catch(() => ({}))]);
       report = summary;
+      if (!report.products.some(product => product.id === historyProduct)) historyProduct = '';
       reportExternal = scan.external === true;
     }
     render();
@@ -815,4 +818,8 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
   await load();
   const birthday = data.birthdays.find(item => item.id === query.get('id'));
   if (view === 'birthdays' && birthday) editBirthday(birthday);
+  if (view === 'shopping' && activeList() && (!query.has('list') || activeList().id === query.get('list')) && query.get('add') === '1') {
+    const field = page.querySelector("[data-quick-add] input");
+    field?.focus();
+  }
 }

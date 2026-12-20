@@ -58,6 +58,10 @@ docker compose start family-huddle
 
 Keep your `.env` and backup private. If you store OpenRouter settings through **Scan settings**, keep the matching `HUDDLE_OCR_ENCRYPTION_KEY` with your recovery configuration. The optional OpenRouter variables are listed in `.env.example`.
 
+### Android home-screen widgets
+
+After upgrading the Docker server, open Family Huddle on Android and tap **Connect Family Huddle** at the bottom of a widget. Sign in to your household if prompted, then tap **Approve device**. The app fetches the events for the selected week. If the approval page stays open, tap **Finish widget connection**. Pairing requires a private household installation reachable by the phone over HTTPS.
+
 ## Run it
 
 Use Node.js 24 or later. No package installation is needed.
