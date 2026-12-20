@@ -391,7 +391,10 @@ const handleWidgets = widgetRoutes({ db, demo, digest, sessionToken, lookupSessi
   household, today, timezone, validDate, addDays, selectEntry, putEntry, seriesMutation, read: jsonBody, send: respond });
 const timeTreePath = '/migration/timetree';
 const timeTreeMigration = !demo && process.env.HUDDLE_TIMETREE_MIGRATION === '1'
-  ? makeMigrationHandler({ offline: true, household: { timezone, members: () => members().map(({ id, name }) => ({ id, name })) } })
+  ? makeMigrationHandler({
+      offline: process.env.HUDDLE_TIMETREE_DIRECT_EXPORT !== '1',
+      household: { timezone, members: () => members().map(({ id, name }) => ({ id, name })) }
+    })
   : null;
 const handleOCR = receiptOCR(db, demo);
 const backups = backupManager({ directory, db, demo, ownerUsername, timezone, requestRestart });

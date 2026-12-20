@@ -40,9 +40,9 @@ Leave `HUDDLE_BIND_IP=127.0.0.1` and set `HUDDLE_SECURE_COOKIE=0` in `.env`. Run
 
 ### Optional TimeTree migration
 
-Set `HUDDLE_TIMETREE_MIGRATION=1` in `.env` and run your usual `docker compose up -d --build` command. Sign in as the household owner, then open **Import calendar → Migrate from TimeTree**. Load your `.ics` export, tidy up events and assign each reviewed group to a member or the whole family. Set the flag back to `0` and recreate the container when you finish. Imported events stay in the calendar.
+Set `HUDDLE_TIMETREE_MIGRATION=1` in `.env` and run your usual `docker compose up -d --build` command. Sign in as the household owner, then open **Import calendar → Migrate from TimeTree**. Load your `.ics` export, tidy up events and assign each reviewed group to a member or the whole family. When you finish, set the migration flags back to `0` and rebuild. Imported events stay in the calendar.
 
-The hosted tool accepts exported files. The [standalone migration tool](tools/timetree-migration/README.md) runs on your computer if you need the separate TimeTree export step.
+For direct export from TimeTree, also set `HUDDLE_TIMETREE_DIRECT_EXPORT=1` before you rebuild. Open Family Huddle over HTTPS, then expand **Export directly from TimeTree**. Enter your TimeTree email, password and calendar web address. The Docker build installs the community exporter for this option. The exporter uses TimeTree’s unofficial web interface. If direct export is unavailable, you can upload an existing `.ics` file. The [standalone migration tool](tools/timetree-migration/README.md) can also run on your computer.
 
 ### Data, updates and backups
 

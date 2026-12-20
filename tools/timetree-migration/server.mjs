@@ -66,12 +66,12 @@ export async function exportTimeTree(account, python = process.env.HUDDLE_MIGRAT
   try {
     await new Promise((resolve, reject) => {
       const child = spawn(python, [bridge, output], { cwd: dir, stdio: ['pipe', 'ignore', 'ignore'], timeout: 180000,
-        env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TIMETREE_'))) });
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PYTHONNOUSERSITE: '1' } });
       child.stdin.on('error', () => {});
-      child.on('error', () => reject(new Error('Python is unavailable. Follow the local exporter setup in the README.')));
+      child.on('error', () => reject(new Error('Python is unavailable. Check the exporter installation and rebuild if you use Docker.')));
       child.on('close', code => {
         if (code === 0) resolve();
-        else if (code === 20) reject(new Error('Install the TimeTree exporter in this Python environment first. See the README.'));
+        else if (code === 20) reject(new Error('The TimeTree exporter is missing. Check the exporter setup in the README.'));
         else reject(new Error('TimeTree could not be exported. Check the sign-in and calendar code, or load an .ics file.'));
       });
       child.stdin.end(JSON.stringify({ email: account.email.trim(), password: account.password, calendar }));
@@ -99,15 +99,18 @@ export function makeMigrationHandler({ offline = false, exportCalendar = exportT
       const asset = assets.get(path);
       if (asset && method === 'GET') return respond(response, 200, await readFile(new URL(asset[0], import.meta.url)), asset[1]);
       if (path === '/api/config' && method === 'GET') return respond(response, 200, {
-        localExport: !offline && !household,
+        localExport: !offline,
         ...(household ? { embedded: true, timezone: household.timezone, members: household.members() } : {})
       });
       if (path === '/api/sample' && method === 'GET' && !household) return respond(response, 200, { name: 'sample-timetree.ics', text: example });
       if (method === 'POST' && ['cross-site', 'same-site'].includes(request.headers['sec-fetch-site'])) return respond(response, 403, { error: 'Open the migration tool directly.' });
       if (path === '/api/export-timetree' && method === 'POST') {
         const host = request.headers.host;
-        if (offline || household || !loopback.test(host || '') || request.headers.origin !== 'http://' + host) {
-          return respond(response, 403, { error: 'TimeTree sign-in is available only in the local tool.' });
+        const origin = request.headers.origin;
+        const local = loopback.test(host || '') && origin === 'http://' + host;
+        const hosted = household && origin === 'https://' + host;
+        if (offline || (!local && !hosted)) {
+          return respond(response, 403, { error: 'Enable direct export and open the tool over HTTPS or on localhost.' });
         }
         if (busy) return respond(response, 409, { error: 'A TimeTree export is already running.' });
         busy = true;

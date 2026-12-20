@@ -56,15 +56,15 @@ test('download batches respect the Family Huddle event limit', () => {
   assert.ok(files.every(file => parseCalendarImport(file.text, 'Europe/London').skipped.length === 0));
 });
 
-test('local export runs for a same-origin request and preview disables it', async t => {
+test('direct export requires opt-in and a same-origin request', async t => {
   let calls = 0;
   const adapter = async payload => {
     calls++;
     assert.equal(payload.calendar, 'sample');
     return { name: 'timetree.ics', text: asCalendar([school]) };
   };
-  const start = async offline => {
-    const server = createServer(makeMigrationHandler({ offline, exportCalendar: adapter }));
+  const start = async (offline, household) => {
+    const server = createServer(makeMigrationHandler({ offline, household, exportCalendar: adapter }));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     t.after(() => { server.close(); });
@@ -72,6 +72,9 @@ test('local export runs for a same-origin request and preview disables it', asyn
   };
   const local = await start(false);
   const preview = await start(true);
+  const household = { timezone: 'Europe/London', members: () => [] };
+  const embedded = await start(false, household);
+  const embeddedOffline = await start(true, household);
   const run = (origin, headerOrigin) => fetch(origin + '/api/export-timetree', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: headerOrigin },
     body: JSON.stringify({ calendar: 'sample', email: 'sample@example.com', password: 'test-only' })
@@ -81,5 +84,11 @@ test('local export runs for a same-origin request and preview disables it', asyn
   const allowed = await run(local, local);
   assert.equal(allowed.status, 200);
   assert.equal((await allowed.json()).name, 'timetree.ics');
-  assert.equal(calls, 1);
+  assert.equal((await run(embedded, 'https://wrong.example')).status, 403);
+  assert.equal((await run(embedded, embedded.replace('http:', 'https:'))).status, 200);
+  assert.equal((await run(embeddedOffline, embeddedOffline.replace('http:', 'https:'))).status, 403);
+  const config = await (await fetch(embedded + '/api/config')).json();
+  assert.equal(config.embedded, true);
+  assert.equal(config.localExport, true);
+  assert.equal(calls, 2);
 });

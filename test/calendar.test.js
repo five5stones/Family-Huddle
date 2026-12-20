@@ -536,7 +536,8 @@ test('linked widgets scope credentials and update shopping and individual remind
 
 test('Docker flag gates TimeTree review and keeps import behind owner approval', { timeout: 15000 }, async t => {
   const disabled = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '0' });
-  const enabled = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '1', HUDDLE_TIMEZONE: 'Pacific/Auckland' });
+  const enabled = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '1', HUDDLE_TIMETREE_DIRECT_EXPORT: '0', HUDDLE_TIMEZONE: 'Pacific/Auckland' });
+  const direct = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '1', HUDDLE_TIMETREE_DIRECT_EXPORT: '1' });
   const prefix = '/migration/timetree';
   const credentials = { username: 'owner', password: 'integration-test-password' };
 
@@ -577,6 +578,17 @@ test('Docker flag gates TimeTree review and keeps import behind owner approval',
   assert.equal(config.timezone, 'Pacific/Auckland');
   assert.deepEqual(config.members.find(person => person.id === member.id), { id: member.id, name: 'Alex' });
   assert.equal((await app(prefix + '/api/export-timetree', { method: 'POST', data: {} })).status, 403);
+  const directOwner = await signIn(direct);
+  const directConfig = await (await call(direct, prefix + '/api/config', { cookie: directOwner })).json();
+  assert.equal(directConfig.localExport, true);
+  const attempt = { method: 'POST', data: {}, headers: { Origin: direct } };
+  assert.equal((await call(direct, prefix + '/api/export-timetree', attempt)).status, 401);
+  assert.equal((await call(direct, prefix + '/api/export-timetree', { ...attempt, cookie: directOwner,
+    headers: { Origin: 'https://other.example' } })).status, 403);
+  // Reaches the exporter input validation only after authentication and origin checks.
+  const ownerAttempt = await call(direct, prefix + '/api/export-timetree', { ...attempt, cookie: directOwner });
+  assert.equal(ownerAttempt.status, 400);
+  assert.match((await ownerAttempt.json()).error, /calendar code/);
 
   const text = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:migration-check', 'SUMMARY:School trip',

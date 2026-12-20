@@ -18,3 +18,4 @@
 !tools/timetree-migration/migration.mjs
 !tools/timetree-migration/server.mjs
 !tools/timetree-migration/style.css
+!tools/timetree-migration/export_bridge.py

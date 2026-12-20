@@ -1,6 +1,6 @@
 # TimeTree migration tool
 
-A temporary, standalone helper for moving TimeTree calendars into Family Huddle. It runs separately from the Family Huddle server and shares Family Huddle’s iCalendar parser to check import compatibility. Family Huddle also offers the file review and import steps under **Import calendar → Migrate from TimeTree** when `HUDDLE_TIMETREE_MIGRATION=1`.
+A temporary, standalone helper for moving TimeTree calendars into Family Huddle. It runs separately from the Family Huddle server and shares Family Huddle’s iCalendar parser to check import compatibility. Family Huddle also offers these steps under **Import calendar → Migrate from TimeTree**. See the [Docker setup](../../README.md#optional-timetree-migration) to enable the tool and direct export in your household.
 
 ## Run locally
 

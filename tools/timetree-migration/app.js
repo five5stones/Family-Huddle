@@ -325,7 +325,7 @@ api('config').then(config => {
     $('#sample').hidden = true;
     $('#files-instructions').textContent = 'Review each group and assign it to a family member, or download the .ics files.';
   }
-  $('#direct').hidden = Boolean(config.embedded);
+  $('#direct').hidden = Boolean(config.embedded && !config.localExport);
   $('#export-form').hidden = !config.localExport;
   $('#preview-note').hidden = config.localExport;
 }).catch(error => message(sourceStatus, error.message, true));

@@ -1,6 +1,9 @@
 services:
   family-huddle:
-    build: .
+    build:
+      context: .
+      args:
+        HUDDLE_TIMETREE_DIRECT_EXPORT: ${HUDDLE_TIMETREE_DIRECT_EXPORT:-0}
     init: true
     restart: unless-stopped
     environment:
@@ -9,6 +12,8 @@ services:
       HUDDLE_TIMEZONE: ${HUDDLE_TIMEZONE:-Europe/London}
       HUDDLE_SECURE_COOKIE: ${HUDDLE_SECURE_COOKIE:-1}
       HUDDLE_TIMETREE_MIGRATION: ${HUDDLE_TIMETREE_MIGRATION:-0}
+      HUDDLE_TIMETREE_DIRECT_EXPORT: ${HUDDLE_TIMETREE_DIRECT_EXPORT:-0}
+      HUDDLE_MIGRATION_PYTHON: /opt/timetree-exporter/bin/python
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       HUDDLE_OCR_MODEL: ${HUDDLE_OCR_MODEL:-}
       HUDDLE_OCR_ENCRYPTION_KEY: ${HUDDLE_OCR_ENCRYPTION_KEY:-}
