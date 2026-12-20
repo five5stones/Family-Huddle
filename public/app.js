@@ -556,11 +556,19 @@ async function openSecurity() {
 
 function openCalendarImport() {
   const dialog = $('#import-dialog');
-  dialog.innerHTML = '<div class="dialog-head"><h2 id="import-title">Import calendar</h2>' + closeButton() + '</div>' +
+  dialog.innerHTML = '<div class="dialog-head"><h2 id="import-title">Import calendar</h2>' + closeButton() + '</div>';
+  if (session.user?.role !== 'owner') {
+    dialog.insertAdjacentHTML('beforeend', '<p class="help">Sign in as the household owner to import a calendar.</p>');
+    if (!dialog.open) dialog.showModal();
+    return;
+  }
+  const migration = session.timeTreeMigration ?
+    '<p><a class="secondary" href="/migration/timetree/">Migrate from TimeTree</a></p>' :
+    session.demo ? '' : '<p class="help">To enable the TimeTree migration tool, set <code>HUDDLE_TIMETREE_MIGRATION=1</code> in Docker.</p>';
+  dialog.insertAdjacentHTML('beforeend',
     '<form><label>Calendar file<input name="calendarFile" type="file" accept=".ics,text/calendar" required></label>' +
     '<p class="help">Choose an .ics file up to 1 MB. You can review the entries before adding them.</p>' +
-    (session.timeTreeMigration ? '<p class="help"><a href="/migration/timetree/">Migrate from TimeTree</a></p>' : '') +
-    '<p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Preview import</button></div></form>';
+    '<p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Preview import</button></div></form>' + migration);
   const form = dialog.querySelector('form');
   form.onsubmit = event => {
     event.preventDefault();
@@ -910,7 +918,7 @@ signInForm.onsubmit = event => {
   });
 };
 
-function openWidgetLink() {
+function openRequestedPage() {
   if (openedLink) return;
   openedLink = true;
   if (pairing && !session.demo) {
@@ -927,6 +935,10 @@ function openWidgetLink() {
       } catch (error) { event.target.disabled = false; toast(error.message); }
     };
     dialog.showModal();
+    return;
+  }
+  if (!kiosk && link.get('open') === 'import-calendar') {
+    openCalendarImport();
     return;
   }
   const date = link.get('date');
@@ -949,15 +961,14 @@ async function start() {
   $('#edit-family').hidden = !owner;
   $('#share').hidden = !owner;
   $('#mobile-share').hidden = !owner;
-  $('#import-calendar').hidden = !owner;
-  $('#mobile-import').hidden = !owner;
+  $('#import-calendar').hidden = $('#mobile-import').hidden = !session.signedIn || kiosk;
   $('#backups').hidden = $('#mobile-backups').hidden = !owner || session.demo || kiosk;
   for (const selector of ['#sign-out', '#mobile-sign-out', '#security', '#mobile-security']) {
     $(selector).hidden = session.demo || kiosk || !session.signedIn;
   }
   if (session.signedIn) {
     await refresh();
-    openWidgetLink();
+    openRequestedPage();
     if (listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
   }
 }
