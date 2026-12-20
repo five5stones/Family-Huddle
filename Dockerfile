@@ -8,6 +8,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY package.json server.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js backups.js widgets.js ./
 COPY public/ ./public/
+COPY tools/timetree-migration/ ./tools/timetree-migration/
 RUN chmod -R a=rX /app
 
 ENV NODE_ENV=production \

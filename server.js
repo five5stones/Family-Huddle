@@ -10,6 +10,7 @@ import { makeHousehold } from './household.js';
 import { receiptOCR } from './receipt-ocr.js';
 import { parseCalendarImport } from './calendar-import.js';
 import { widgetRoutes } from './widgets.js';
+import { makeMigrationHandler } from './tools/timetree-migration/server.mjs';
 import { applyPendingRestore, backupManager } from './backups.js';
 import { expandEntries, occurrenceDate, recurrenceIndex, repeatOptions } from './public/recurrence.js';
 
@@ -388,6 +389,10 @@ function respond(response, body, status = 200, type = 'application/json; charset
 const household = makeHousehold(db, demo, today);
 const handleWidgets = widgetRoutes({ db, demo, digest, sessionToken, lookupSession, ownerKey, owner, entries, members,
   household, today, timezone, validDate, addDays, selectEntry, putEntry, seriesMutation, read: jsonBody, send: respond });
+const timeTreePath = '/migration/timetree';
+const timeTreeMigration = !demo && process.env.HUDDLE_TIMETREE_MIGRATION === '1'
+  ? makeMigrationHandler({ offline: true, household: { timezone, members: () => members().map(({ id, name }) => ({ id, name })) } })
+  : null;
 const handleOCR = receiptOCR(db, demo);
 const backups = backupManager({ directory, db, demo, ownerUsername, timezone, requestRestart });
 const findImport = db.prepare('SELECT 1 FROM imported_entries WHERE source_key = ?');
@@ -499,7 +504,8 @@ async function handle(request, response) {
   if (path === '/session') {
     if (method === 'GET') {
       const user = currentUser(request);
-      return respond(response, { signedIn: Boolean(user), user, demo });
+      return respond(response, { signedIn: Boolean(user), user, demo,
+        ...(timeTreeMigration && user?.role === 'owner' ? { timeTreeMigration: true } : {}) });
     }
     if (method === 'DELETE') {
       const token = sessionToken(request);
@@ -520,6 +526,18 @@ async function handle(request, response) {
       }
       return issueSession(response, user, sessionToken(request));
     }
+  }
+
+  if (path === timeTreePath || path.startsWith(timeTreePath + '/')) {
+    if (!timeTreeMigration) throw new RequestError(404, 'Page not found.');
+    const user = currentUser(request);
+    if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+    if (user.role !== 'owner') throw new RequestError(403, 'Only the household owner can use the migration tool.');
+    if (path === timeTreePath && method === 'GET') {
+      response.writeHead(308, { Location: timeTreePath + '/' });
+      return response.end();
+    }
+    return timeTreeMigration(request, response, path.slice(timeTreePath.length));
   }
 
   if (path === '/api/v1/widgets' || path.startsWith('/api/v1/widgets/')) {

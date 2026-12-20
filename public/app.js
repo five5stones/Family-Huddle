@@ -559,6 +559,7 @@ function openCalendarImport() {
   dialog.innerHTML = '<div class="dialog-head"><h2 id="import-title">Import calendar</h2>' + closeButton() + '</div>' +
     '<form><label>Calendar file<input name="calendarFile" type="file" accept=".ics,text/calendar" required></label>' +
     '<p class="help">Choose an .ics file up to 1 MB. You can review the entries before adding them.</p>' +
+    (session.timeTreeMigration ? '<p class="help"><a href="/migration/timetree/">Migrate from TimeTree</a></p>' : '') +
     '<p class="error" role="alert"></p><div class="dialog-actions"><button class="primary">Preview import</button></div></form>';
   const form = dialog.querySelector('form');
   form.onsubmit = event => {

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>TimeTree migration · Family Huddle</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <p class="brand">Family Huddle</p>
+      <h1>Move your TimeTree calendar</h1>
+      <p>Review your exported events and group them by family member.</p>
+      <div class="actions" id="return" hidden><a class="button secondary" href="/">Back to Family Huddle</a></div>
+    </header>
+
+    <section class="card" aria-labelledby="source-title">
+      <div class="section-title"><span class="step" aria-hidden="true">1</span><h2 id="source-title">Get your events</h2></div>
+      <div class="source-grid">
+        <form id="load-file">
+          <label>Calendar files<input type="file" name="files" accept=".ics,text/calendar" multiple required></label>
+          <label>Household time zone<input name="timezone" value="Europe/London" maxlength="80" required></label>
+          <div class="actions"><button class="primary">Load files</button><button type="button" class="secondary" id="sample">Try sample</button></div>
+        </form>
+        <details id="direct" hidden>
+          <summary>Export directly from TimeTree</summary>
+          <p id="preview-note" hidden>The preview uses sample or uploaded files. Run the tool on your computer to sign in to TimeTree.</p>
+          <form id="export-form" hidden>
+            <label>TimeTree email<input name="email" type="email" autocomplete="off" required></label>
+            <label>TimeTree password<input name="password" type="password" autocomplete="off" required></label>
+            <label>Calendar code or web address<input name="calendar" autocomplete="off" placeholder="TimeTree calendar URL" required></label>
+            <p>Uses the community exporter installed on this computer. Your password is sent to TimeTree for sign-in.</p>
+            <button class="primary">Export from TimeTree</button>
+          </form>
+        </details>
+      </div>
+      <p class="message" id="source-status" role="status"></p>
+      <button type="button" class="secondary" id="raw" hidden>Download original export</button>
+    </section>
+
+    <section class="card" id="review-card" aria-labelledby="review-title" hidden>
+      <div class="section-title"><span class="step" aria-hidden="true">2</span><h2 id="review-title">Review events</h2></div>
+      <div class="stats" id="stats"></div>
+      <div class="filters">
+        <label>Search events<input id="search" type="search" placeholder="Name or label"></label>
+        <label>Status<select id="status-filter"><option value="">All events</option><option value="ready">Ready</option><option value="issues">Needs review</option><option value="excluded">Excluded</option></select></label>
+        <label>Import group<select id="group-filter"><option value="">All groups</option></select></label>
+      </div>
+      <div class="group-actions">
+        <label>Rename a group<select id="rename-group"><option value="">Choose group</option></select></label>
+        <label>New group name<input id="rename-name" maxlength="100" placeholder="e.g. Alex"></label>
+        <button type="button" class="secondary" id="rename" disabled>Rename group</button>
+      </div>
+      <div id="rows"></div>
+      <div class="paging"><button type="button" class="secondary" id="previous">Previous</button><p id="page-count"></p><button type="button" class="secondary" id="next">Next</button></div>
+    </section>
+
+    <section class="card" id="files-card" aria-labelledby="files-title" hidden>
+      <div class="section-title"><span class="step" aria-hidden="true">3</span><h2 id="files-title">Prepare import files</h2></div>
+      <p id="files-instructions">Download the files, then open <strong>Import calendar</strong> in Family Huddle. Assign each file to the matching member or the whole family.</p>
+      <div class="actions"><button type="button" class="primary" id="prepare-files">Prepare .ics files</button><button type="button" class="secondary" id="review-report">Download review report</button></div>
+      <p class="message" id="files-status" role="status"></p>
+      <ul id="downloads"></ul>
+    </section>
+  </main>
+
+  <dialog id="import-group" aria-labelledby="import-group-title">
+    <form>
+      <h2 id="import-group-title">Review import</h2>
+      <p id="import-summary" role="status"></p>
+      <label>Assign entries to<select name="member" required></select></label>
+      <p class="message" id="import-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="secondary" id="close-import">Cancel</button>
+        <button type="submit" class="primary">Import events</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <div class="editor-title"><h2 id="edit-title">Edit event</h2><button type="button" class="secondary" id="close-editor" aria-label="Close">×</button></div>
+      <p class="notice" id="edit-issues"></p>
+      <label>Event name<input name="title" maxlength="100" required></label>
+      <label>Import group<input name="group" maxlength="100" required list="known-groups"><datalist id="known-groups"></datalist></label>
+      <label>Notes<textarea name="notes" rows="2" maxlength="1000"></textarea></label>
+      <label class="checkbox"><input name="changeTiming" type="checkbox"> Adjust date or time</label>
+      <fieldset id="timing" hidden>
+        <legend>Use the household time zone</legend>
+        <div class="two"><label>Start date<input name="date" type="date"></label>
+          <label class="checkbox"><input name="allDay" type="checkbox"> All day</label></div>
+        <div class="two" id="times"><label>Starts<input name="time" type="time"></label><label>Ends<input name="endTime" type="time"></label></div>
+        <div class="two" id="all-day-fields"><label>Last day<input name="endDate" type="date"></label>
+          <label class="checkbox"><input name="holiday" type="checkbox"> Show as a holiday strip</label></div>
+      </fieldset>
+      <label class="checkbox" id="once"><input name="once" type="checkbox"> Keep the first event only and remove its repeat rule</label>
+      <label class="checkbox"><input name="excluded" type="checkbox"> Exclude from downloads</label>
+      <p class="message" id="edit-status" role="status"></p>
+      <div class="actions"><button class="primary">Save changes</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

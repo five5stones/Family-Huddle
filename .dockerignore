@@ -11,3 +11,10 @@
 !two-factor.js
 !public/
 !public/**
+!tools/
+!tools/timetree-migration/
+!tools/timetree-migration/app.js
+!tools/timetree-migration/index.html
+!tools/timetree-migration/migration.mjs
+!tools/timetree-migration/server.mjs
+!tools/timetree-migration/style.css

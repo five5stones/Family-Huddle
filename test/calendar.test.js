@@ -7,10 +7,10 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { acceptedStep, totp } from '../two-factor.js';
 
-async function startPrivateServer(t) {
+async function startPrivateServer(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'huddle-test-'));
   const child = spawn(process.execPath, ['server.js'], {
-    env: { ...process.env, HUDDLE_PASSWORD: 'integration-test-password', HUDDLE_DATA_DIR: directory, HUDDLE_TIMEZONE: 'Europe/London', PORT: '0', HOST: '127.0.0.1' },
+    env: { ...process.env, HUDDLE_PASSWORD: 'integration-test-password', HUDDLE_DATA_DIR: directory, HUDDLE_TIMEZONE: 'Europe/London', PORT: '0', HOST: '127.0.0.1', ...options },
     stdio: ['ignore', 'pipe', 'inherit']
   });
   const exited = once(child, 'exit');
@@ -532,4 +532,71 @@ test('linked widgets scope credentials and update shopping and individual remind
   assert.equal((await native('/profile')).status, 200);
   await call('/session', 'DELETE', undefined, member);
   assert.equal((await native('/profile')).status, 401);
+});
+
+test('Docker flag gates TimeTree review and keeps import behind owner approval', { timeout: 15000 }, async t => {
+  const disabled = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '0' });
+  const enabled = await startPrivateServer(t, { HUDDLE_TIMETREE_MIGRATION: '1', HUDDLE_TIMEZONE: 'Pacific/Auckland' });
+  const prefix = '/migration/timetree';
+  const credentials = { username: 'owner', password: 'integration-test-password' };
+
+  async function call(base, path, { method = 'GET', data, cookie, headers } = {}) {
+    return fetch(base + path, {
+      method, headers: { ...(cookie && { Cookie: cookie }), ...(data && { 'Content-Type': 'application/json' }), ...headers },
+      ...(data && { body: JSON.stringify(data) })
+    });
+  }
+  async function signIn(base, account = credentials) {
+    const response = await call(base, '/session', { method: 'POST', data: account });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';')[0];
+  }
+  const disabledOwner = await signIn(disabled);
+  assert.equal((await call(disabled, prefix + '/', { cookie: disabledOwner })).status, 404);
+  assert.equal((await call(disabled, prefix + '/app.js', { cookie: disabledOwner })).status, 404);
+  assert.equal((await (await call(disabled, '/session', { cookie: disabledOwner })).json()).timeTreeMigration, undefined);
+
+  assert.equal((await call(enabled, prefix + '/')).status, 401);
+  const owner = await signIn(enabled);
+  const app = (path, options) => call(enabled, path, { cookie: owner, ...options });
+  const member = await (await app('/api/members', { method: 'POST', data: { name: 'Alex', color: '#6c42aa' } })).json();
+  const memberCredentials = { username: 'alex', password: 'migration-test-member' };
+  await app('/api/members/' + member.id + '/login', { method: 'PUT', data: memberCredentials });
+  const memberCookie = await signIn(enabled, memberCredentials);
+  assert.equal((await call(enabled, prefix + '/api/config', { cookie: memberCookie })).status, 403);
+  assert.equal((await call(enabled, prefix + '/app.js', { cookie: memberCookie })).status, 403);
+  assert.equal((await (await call(enabled, '/session', { cookie: memberCookie })).json()).timeTreeMigration, undefined);
+  assert.equal((await (await app('/session')).json()).timeTreeMigration, true);
+
+  const page = await app(prefix);
+  assert.equal(new URL(page.url).pathname, prefix + '/');
+  assert.match(await page.text(), /Move your TimeTree calendar/);
+  assert.equal((await app(prefix + '/style.css')).status, 200);
+  const config = await (await app(prefix + '/api/config')).json();
+  assert.equal(config.localExport, false);
+  assert.equal(config.timezone, 'Pacific/Auckland');
+  assert.deepEqual(config.members.find(person => person.id === member.id), { id: member.id, name: 'Alex' });
+  assert.equal((await app(prefix + '/api/export-timetree', { method: 'POST', data: {} })).status, 403);
+
+  const text = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:migration-check', 'SUMMARY:School trip',
+    'CATEGORIES:Alex', 'DTSTART;VALUE=DATE:20270803', 'DTEND;VALUE=DATE:20270804', 'END:VEVENT', 'END:VCALENDAR'
+  ].join('\r\n');
+  const source = { sources: [{ name: 'school.ics', text }], timezone: 'invalid ignored override' };
+  assert.equal((await app(prefix + '/api/review', { method: 'POST', data: source, headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  const prepared = await (await app(prefix + '/api/download', { method: 'POST', data: source })).json();
+  assert.equal(prepared.timezone, 'Pacific/Auckland');
+  assert.equal(prepared.files.length, 1);
+  assert.equal(prepared.files[0].group, 'Alex');
+  const importData = { text: prepared.files[0].text, member: member.id };
+  const preview = await (await app('/api/calendar/import/preview', { method: 'POST', data: importData })).json();
+  assert.equal(preview.ready.length, 1);
+  assert.equal((await (await app('/api/calendar')).json()).entries.length, 0);
+
+  const commit = { ...importData, selected: preview.ready.map(event => event.key) };
+  assert.equal((await (await app('/api/calendar/import', { method: 'POST', data: commit })).json()).imported, 1);
+  assert.equal((await (await app('/api/calendar/import', { method: 'POST', data: commit })).json()).duplicates, 1);
+  const calendar = await (await app('/api/calendar')).json();
+  assert.equal(calendar.entries[0].title, 'School trip');
+  assert.deepEqual(calendar.entries[0].people, [member.id]);
 });

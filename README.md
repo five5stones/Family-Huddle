@@ -38,6 +38,12 @@ Open `https://your-hostname`. Caddy can obtain a public certificate when the dom
 
 Leave `HUDDLE_BIND_IP=127.0.0.1` and set `HUDDLE_SECURE_COOKIE=0` in `.env`. Run `docker compose up -d --build` and open `http://127.0.0.1:3000` on the Docker host. Set the cookie back to `1` when switching to HTTPS.
 
+### Optional TimeTree migration
+
+Set `HUDDLE_TIMETREE_MIGRATION=1` in `.env` and run your usual `docker compose up -d --build` command. Sign in as the household owner, then open **Import calendar → Migrate from TimeTree**. Load your `.ics` export, tidy up events and assign each reviewed group to a member or the whole family. Set the flag back to `0` and recreate the container when you finish. Imported events stay in the calendar.
+
+The hosted tool accepts exported files. The [standalone migration tool](tools/timetree-migration/README.md) runs on your computer if you need the separate TimeTree export step.
+
 ### Data, updates and backups
 
 The `huddle-data` volume holds the household SQLite database. Keep one Family Huddle container per data volume. Use `docker compose ps` to check health, and `docker compose logs -f family-huddle` to see startup logs. When using the Caddy override, use both Compose files for lifecycle commands.
