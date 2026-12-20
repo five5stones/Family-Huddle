@@ -1,0 +1,9 @@
+<resources>
+    <string name="calendar_label">Family calendar</string>
+    <string name="shopping_label">Shopping list</string>
+    <string name="tasks_label">Family tasks</string>
+    <string name="prices_label">Shopping prices</string>
+    <string name="widget_setup">Widget setup</string>
+    <string name="widget_refresh_now">Refresh now</string>
+    <string name="widget_refresh_icon" translatable="false">↻</string>
+</resources>

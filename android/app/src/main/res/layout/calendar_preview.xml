@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:minHeight="110dp"
+    android:orientation="vertical" android:background="@drawable/widget_light" android:padding="8dp">
+    <TextView android:layout_width="match_parent" android:layout_height="30dp" android:text="Family calendar     ‹  ›  +"
+        android:textColor="#28213c" android:textStyle="bold" android:textSize="14sp"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView style="@style/PreviewDay" android:text="Mon\n14"/><TextView style="@style/PreviewDay" android:text="Tue\n15"/>
+        <TextView style="@style/PreviewDay" android:text="Wed\n16"/><TextView style="@style/PreviewDay" android:text="Thu\n17"/>
+        <TextView style="@style/PreviewDay" android:text="Fri\n18"/><TextView style="@style/PreviewDay" android:text="Sat\n19"/>
+        <TextView style="@style/PreviewDay" android:text="Sun\n20"/>
+    </LinearLayout>
+    <TextView android:layout_width="match_parent" android:layout_height="24dp" android:text="  School holiday"
+        android:gravity="center_vertical" android:background="#e7dcff" android:textColor="#382566"/>
+</LinearLayout>

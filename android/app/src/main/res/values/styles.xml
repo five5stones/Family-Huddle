@@ -1,0 +1,31 @@
+<resources>
+    <style name="PreviewDay">
+        <item name="android:layout_width">0dp</item><item name="android:layout_height">36dp</item>
+        <item name="android:layout_weight">1</item><item name="android:gravity">center</item>
+        <item name="android:textColor">#28213c</item><item name="android:textSize">11sp</item>
+    </style>
+    <style name="CalendarDay">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingBottom">2dp</item>
+        <item name="android:importantForAccessibility">yes</item>
+    </style>
+    <style name="CalendarWeekday">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="CalendarDate" parent="CalendarWeekday">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>
