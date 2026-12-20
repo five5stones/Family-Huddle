@@ -15,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
@@ -97,6 +98,30 @@ class CalendarWidgetTest {
         assertEquals("Appointment", rows.getChildAt(1).findViewById<TextView>(R.id.chip).text.toString())
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun eventTitlesWrapAndFitInsideTheWidgetRows() {
+        val context = RuntimeEnvironment.getApplication()
+        val event = DayEvent("lesson", first, first, "", "Piano lesson", "#51418b")
+        for (lines in 1..2) {
+            val frame = disconnected.copy(connected = true, events = listOf(event), status = "", eventLines = lines)
+            val widget = CalendarReceiver.render(context, frame).apply(context, FrameLayout(context))
+            val height = if (lines == 1) 122 else 260
+            widget.measure(View.MeasureSpec.makeMeasureSpec(330, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            widget.layout(0, 0, 330, height)
+
+            val rows = widget.findViewById<LinearLayout>(R.id.calendar_rows)
+            val chip = rows.findViewById<TextView>(R.id.chip)
+            val textLayout = chip.layout
+            assertEquals(lines, textLayout.lineCount)
+            assertTrue(chip.height >= textLayout.height + chip.compoundPaddingTop + chip.compoundPaddingBottom)
+            assertTrue(rows.bottom <= height - widget.paddingBottom)
+            if (lines == 2) assertEquals(0, textLayout.getEllipsisCount(1))
+            else assertTrue(textLayout.getEllipsisCount(0) > 0)
+        }
+    }
+
     @Test fun reapplyingAnUpdatedWeekReusesTheLauncherRows() {
         val context = RuntimeEnvironment.getApplication()
         val event = DayEvent("holiday", first, first.plusDays(2), "", "Holiday", "#51418b")
@@ -122,6 +147,7 @@ class CalendarWidgetTest {
         assertTrue(frames.changed(disconnected.copy(widgetId = 2)))
         assertTrue(frames.changed(disconnected.copy(first = first.plusWeeks(1))))
         assertTrue(frames.changed(disconnected.copy(lanes = 3)))
+        assertTrue(frames.changed(disconnected.copy(eventLines = 2)))
         assertTrue(frames.changed(disconnected.copy(connected = true, status = "")))
         frames.forget(disconnected.widgetId)
         assertTrue(frames.changed(disconnected))

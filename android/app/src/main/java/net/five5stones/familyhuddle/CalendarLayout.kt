@@ -34,7 +34,8 @@ internal fun weekLayout(first: LocalDate, events: List<DayEvent>, height: Int): 
 
 // Keep the launcher from reinflating an unchanged widget after a size or sync callback.
 internal data class CalendarFrame(val widgetId: Int, val first: LocalDate, val today: LocalDate, val night: Boolean,
-    val connected: Boolean, val agenda: Boolean, val lanes: Int, val events: List<DayEvent>, val status: String)
+    val connected: Boolean, val agenda: Boolean, val lanes: Int, val events: List<DayEvent>, val status: String,
+    val eventLines: Int = 1)
 
 internal class CalendarFrames {
     private val frames = mutableMapOf<Int, CalendarFrame>()
@@ -44,10 +45,12 @@ internal class CalendarFrames {
     fun forget(id: Int) { frames.remove(id) }
 }
 
-internal fun calendarLanes(height: Int, fontScale: Float, showsStatus: Boolean): Int {
+internal fun calendarLanes(height: Int, fontScale: Float, showsStatus: Boolean, eventLines: Int = 1): Int {
     val scale = fontScale.coerceAtLeast(1f)
-    val rowHeight = maxOf(16f, 17 * scale)
+    val headerHeight = 44 + maxOf(38f, 33 * scale)
     val statusHeight = if (showsStatus) 15 * scale else 0f
-    // Reserve room for the header, date labels and one overflow row.
-    return ((height - 44 - maxOf(38f, 33 * scale) - statusHeight) / rowHeight - 1).toInt().coerceIn(0, 8)
+    val overflowHeight = 14 * scale + 6
+    val rowHeight = 14 * scale * eventLines + 6
+    val eventHeight = height - headerHeight - statusHeight - overflowHeight
+    return (eventHeight / rowHeight).toInt().coerceIn(0, 8)
 }

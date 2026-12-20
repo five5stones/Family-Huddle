@@ -18,6 +18,12 @@ class CalendarLayoutTest {
         assertTrue(calendarLanes(122, 1f, showsStatus = true) < calendarLanes(122, 1f, showsStatus = false))
     }
 
+    @Test fun tallWidgetHasRoomForMoreThanOneTwoLineEventRow() {
+        assertTrue(calendarLanes(122, 1f, showsStatus = false, eventLines = 2) < 2)
+        assertTrue(calendarLanes(260, 1f, showsStatus = true, eventLines = 2) >= 2)
+        assertTrue(calendarLanes(300, 1.5f, showsStatus = false, eventLines = 2) >= 2)
+    }
+
     @Test fun emptyWeekHasNoHiddenEntries() {
         assertEquals(List(7) { 0 }, weekLayout(monday, emptyList(), 4).hidden)
     }

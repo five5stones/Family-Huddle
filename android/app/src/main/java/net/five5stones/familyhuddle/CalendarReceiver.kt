@@ -113,8 +113,12 @@ class CalendarReceiver : AppWidgetProvider() {
                 else -> ""
             }
             val agenda = config.optBoolean("agenda")
-            val lanes = calendarLanes(height, context.resources.configuration.fontScale, status.isNotEmpty())
-            val frame = CalendarFrame(id, range.first, today, night, connected, agenda, lanes, events, status)
+            val fontScale = context.resources.configuration.fontScale
+            val showsStatus = status.isNotEmpty()
+            val twoLineLanes = calendarLanes(height, fontScale, showsStatus, eventLines = 2)
+            val eventLines = if (!agenda && twoLineLanes >= 2) 2 else 1
+            val lanes = if (eventLines == 2) twoLineLanes else calendarLanes(height, fontScale, showsStatus)
+            val frame = CalendarFrame(id, range.first, today, night, connected, agenda, lanes, events, status, eventLines)
             if (!lastFrame.changed(frame)) return@synchronized
             manager.updateAppWidget(id, render(context, frame))
             lastFrame.record(frame)
@@ -152,16 +156,18 @@ class CalendarReceiver : AppWidgetProvider() {
             }
             fun row() = RemoteViews(context.packageName, R.layout.calendar_row).apply { removeAllViews(R.id.row) }
             fun cell(row: RemoteViews, width: Int, text: String, label: String, size: Float, background: Int, foreground: Int,
-                edge: Int = Color.TRANSPARENT, click: PendingIntent? = null, center: Boolean = false, position: Int = 0) {
+                edge: Int = Color.TRANSPARENT, click: PendingIntent? = null, center: Boolean = false, position: Int = 0,
+                maxLines: Int = 1) {
                 val item = RemoteViews(context.packageName, resources[width - 1])
                 item.setTextViewText(R.id.chip, text)
                 item.setContentDescription(R.id.chip, label)
                 item.setTextColor(R.id.chip, foreground)
                 item.setTextViewTextSize(R.id.chip, android.util.TypedValue.COMPLEX_UNIT_SP, size)
+                item.setInt(R.id.chip, "setMaxLines", maxLines)
                 item.setInt(R.id.chip, "setGravity", if (center) android.view.Gravity.CENTER else android.view.Gravity.CENTER_VERTICAL)
                 item.setInt(R.id.chip, "setBackgroundColor", background)
                 item.setInt(R.id.edge, "setBackgroundColor", edge)
-                if (click != null) item.setOnClickPendingIntent(R.id.cell, click)
+                item.setOnClickPendingIntent(R.id.cell, click)
                 addChild(row, R.id.row, item, position)
             }
             fun drawRow(row: RemoteViews) = addChild(view, R.id.calendar_rows, row, rowPosition++)
@@ -203,7 +209,8 @@ class CalendarReceiver : AppWidgetProvider() {
                         val hue = runCatching { Color.parseColor(span.event.color) }.getOrDefault(accent)
                         val title = (if (span.carryIn) "‹ " else "") + span.event.title + if (span.carryOut) " ›" else ""
                         cell(row, span.last - span.first + 1, title, span.event.title, 12f,
-                            ColorUtils.blendARGB(base, hue, .24f), ink, hue, eventLink(context, span.event, range), position = span.first)
+                            ColorUtils.blendARGB(base, hue, .24f), ink, hue, eventLink(context, span.event, range),
+                            position = span.first, maxLines = frame.eventLines)
                         position = span.last + 1
                     }
                     spacer(row, position, 7)
