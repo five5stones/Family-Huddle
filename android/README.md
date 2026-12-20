@@ -17,7 +17,7 @@ Each widget can be resized. The calendar is best at full width, and the prices w
 
 | Widget | Available in this build |
 | --- | --- |
-| Family calendar | Seven-day grid, overlapping holiday lanes, weekly paging, Today, date and event links, quick add, optional Sunday start and member filter |
+| Family calendar | Seven-day grid, overlapping holiday lanes, weekly paging, Today, Refresh now, date and event links, quick add, optional Sunday start and member filter |
 | Shopping list | List and store filters, remaining count, quantity, purchase checkboxes, completed items from the current trolley window and add-item shortcut |
 | Family tasks | Existing calendar reminders, overdue and upcoming dates, assignee filter, completion for individual repeated occurrences, optional completed reminders and add-task shortcut |
 | Shopping prices | Recorded weekly receipt totals compared with the same days last week, comparable regular-price changes from the last 30 days and fixed-basket coverage. Larger sizes show more detail. |

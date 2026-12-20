@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 
@@ -21,6 +22,20 @@ import java.time.LocalDate
 class CalendarWidgetTest {
     private val first = LocalDate.parse("2026-12-14")
     private val disconnected = CalendarFrame(1, first, first.plusDays(6), false, false, false, 4, emptyList(), "Connect Family Huddle")
+
+    @Test fun refreshButtonIsVisibleAndRequestsTheCalendarRefresh() {
+        val context = RuntimeEnvironment.getApplication()
+        val widget = CalendarReceiver.render(context, disconnected.copy(connected = true, status = ""))
+            .apply(context, FrameLayout(context))
+        val button = widget.findViewById<View>(R.id.refresh)
+
+        assertEquals("Refresh now", button.contentDescription)
+        assertEquals(View.VISIBLE, button.visibility)
+        assertTrue(button.performClick())
+        val request = shadowOf(context).broadcastIntents.last()
+        assertEquals("refresh", request.getStringExtra("command"))
+        assertEquals(disconnected.widgetId, request.getIntExtra("widget", -1))
+    }
 
     @Test fun launcherHasSpaceForEveryDateAtNormalAndLargeFontSizes() {
         val context = RuntimeEnvironment.getApplication()

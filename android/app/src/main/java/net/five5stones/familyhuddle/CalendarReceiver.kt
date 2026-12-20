@@ -137,6 +137,8 @@ class CalendarReceiver : AppWidgetProvider() {
                 view.setTextColor(target, accent)
                 view.setOnClickPendingIntent(target, control(context, id, action))
             }
+            view.setTextColor(R.id.refresh, accent)
+            view.setOnClickPendingIntent(R.id.refresh, if (frame.connected) control(context, id, "refresh") else widgetOpen(context, "settings"))
             view.setTextColor(R.id.add, accent)
             val activeDate = if (today in range.first..range.last) today else range.first
             view.setOnClickPendingIntent(R.id.add, if (frame.connected) widgetOpen(context, "add-event", activeDate.toString()) else widgetOpen(context, "settings"))
