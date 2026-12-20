@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: LinearLayout
     private lateinit var web: WebView
     private var showingSettings = false
+    private var approvingWidgets = false
     private var upload: ValueCallback<Array<Uri>>? = null
     private var captureUri: Uri? = null
     private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -97,7 +98,8 @@ class MainActivity : ComponentActivity() {
         display(intent)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (showingSettings && state.server.isNotEmpty()) open("/", web.url.isNullOrBlank() || web.url == "about:blank")
+                if (approvingWidgets) settings()
+                else if (showingSettings && state.server.isNotEmpty()) open("/", needsMainPage())
                 else if (!showingSettings && web.canGoBack()) web.goBack()
                 else finish()
             }
@@ -111,7 +113,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun display(intent: Intent) {
-        if (state.server.isEmpty() || intent.getStringExtra("screen") == "settings") settings()
+        if (state.server.isEmpty() || intent.action == "net.five5stones.familyhuddle.WIDGET_SETTINGS" ||
+            intent.getStringExtra("screen") == "settings") settings()
         else open(Navigation.route(intent))
     }
 
@@ -190,12 +193,17 @@ class MainActivity : ComponentActivity() {
         captureUri = null
     }
 
-    private fun open(path: String, reload: Boolean = true) {
+    private fun needsMainPage(): Boolean {
+        val uri = web.url?.let(Uri::parse) ?: return true
+        return !web.url.orEmpty().startsWith(state.server + "/") || uri.getQueryParameter("connect") == "android"
+    }
+
+    private fun open(path: String, reload: Boolean = true, approval: Boolean = false) {
         if (state.server.isEmpty()) { settings(); return }
         showingSettings = false
+        approvingWidgets = approval
         root.removeAllViews()
-        (web.parent as? LinearLayout)?.removeView(web)
-        root.button("Widgets & Settings") { settings() }
+        if (approval) root.button("Back to widget setup") { settings() }
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         if (reload || web.url.isNullOrBlank()) web.loadUrl(state.server + path)
     }
@@ -215,12 +223,13 @@ class MainActivity : ComponentActivity() {
 
     private fun settings() {
         showingSettings = true
+        approvingWidgets = false
         root.removeAllViews()
         val scroll = ScrollView(this)
         val body = column()
         root.addView(scroll)
         scroll.addView(body)
-        body.text("Widgets & Settings", 24f)
+        body.text(if (state.server.isEmpty()) "Connect to Family Huddle" else "Widgets & Settings", 24f)
         val address = EditText(this).apply {
             hint = "https://your-server"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
@@ -232,21 +241,21 @@ class MainActivity : ComponentActivity() {
             val next = origin(address.text.toString())
             if (next == null) message.text = "Enter an HTTPS server address without a path."
             else if (next == state.server) settings()
-            else if (state.server.isEmpty()) { state.server = next; settings() }
+            else if (state.server.isEmpty()) { state.server = next; open("/") }
             else android.app.AlertDialog.Builder(this).setMessage("Changing server disconnects this phone and clears widget data.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Change server") { _, _ ->
                     disconnect { state.server = next; settings() }
                 }.show()
         }
         if (state.server.isEmpty()) return
-        body.button("Open Family Huddle") { open("/", web.url?.startsWith(state.server + "/") != true) }
+        body.button("Open Family Huddle") { open("/", needsMainPage()) }
         val connected = state.connection()
         body.text(connected?.let { "Widgets connected as ${it.username}" } ?: "Widgets are disconnected")
         if (connected == null) {
             body.button("Sign in and approve widgets") {
                 val verifier = randomVerifier()
                 state.pairing = verifier
-                open("/?connect=android#widget-pair=" + challenge(verifier))
+                open("/?connect=android#widget-pair=" + challenge(verifier), approval = true)
             }
             if (state.pairing.isNotEmpty()) body.button("Finish connection") {
                 val server = state.server
@@ -261,7 +270,7 @@ class MainActivity : ComponentActivity() {
                             state.connect(it)
                             WidgetWork.schedule(this)
                             WidgetWork.refresh(this)
-                            settings()
+                            open("/")
                         }.onFailure { message.text = it.message ?: "Connection failed." }
                     }
                 }

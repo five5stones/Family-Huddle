@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="widget_setup" android:enabled="true"
+        android:icon="@drawable/huddle_icon" android:shortcutShortLabel="@string/widget_setup">
+        <intent android:action="net.five5stones.familyhuddle.WIDGET_SETTINGS"
+            android:targetPackage="net.five5stones.familyhuddle"
+            android:targetClass="net.five5stones.familyhuddle.MainActivity"/>
+    </shortcut>
+</shortcuts>

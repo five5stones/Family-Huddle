@@ -3,4 +3,5 @@
     <string name="shopping_label">Shopping list</string>
     <string name="tasks_label">Family tasks</string>
     <string name="prices_label">Shopping prices</string>
+    <string name="widget_setup">Widget setup</string>
 </resources>
