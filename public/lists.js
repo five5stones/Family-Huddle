@@ -193,15 +193,25 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     });
   }
 
+  async function remove(path, message, button, closeDialog = false) {
+    if (!confirm(message)) return false;
+    button.disabled = true;
+    try {
+      await api(path, 'DELETE');
+      if (closeDialog) dialog.close();
+      await load();
+      return true;
+    } catch (error) {
+      toast(error.message);
+      return false;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function removeButton(path, message) {
-    dialog.querySelector('[data-delete]')?.addEventListener('click', async () => {
-      if (!confirm(message)) return;
-      try {
-        await api(path, 'DELETE');
-        dialog.close();
-        await load();
-      } catch (error) { toast(error.message); }
-    });
+    const button = dialog.querySelector('[data-delete]');
+    button?.addEventListener('click', () => remove(path, message, button, true));
   }
 
   function upcoming(birthday) {
@@ -319,6 +329,13 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
         '<p class="list-empty">' + (active.length ? 'No items match these filters.' : 'Your shopping list is empty.') + '</p>');
   }
 
+  function rowActions(row, label) {
+    return '<div class="row-actions"><button type="button" class="secondary" data-row="' + row.id + '">' + label +
+      '<span class="sr-only"> for ' + html(row.name) + '</span></button>' +
+      '<button type="button" class="danger" data-remove-row="' + row.id + '">Remove' +
+      '<span class="sr-only"> ' + html(row.name) + '</span></button></div>';
+  }
+
   function shoppingSection(title, items) {
     if (!items.length) return '';
     return (title ? '<h2 class="list-section-label">' + title + ' <span>' + items.length + '</span></h2>' : '') + '<ul class="huddle-list">' +
@@ -331,7 +348,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
           '<input type="checkbox" class="list-check" aria-label="' + (item.checked ? 'Return ' : 'Tick off ') + html(item.name) + '" data-check="' + item.id + '"' + (item.checked ? ' checked' : '') + '>' +
           '<div class="row-copy"><strong>' + html(item.name) + '</strong>' + (item.quantity ? '<small>' + html(item.quantity) + '</small>' : '') +
           (showOffers ? '<div class="store-badges">' + showOffers + '</div>' : '') + '</div>' +
-          '<button class="secondary" data-row="' + item.id + '">Details<span class="sr-only"> for ' + html(item.name) + '</span></button></li>';
+          rowActions(item, 'Details') + '</li>';
       }).join('') + '</ul>';
   }
 
@@ -345,7 +362,7 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
         const checked = row.sent.includes(season);
         return '<li class="huddle-row' + (checked ? ' checked' : '') + '"><input type="checkbox" class="list-check" data-check="' + row.id +
           '" aria-label="Card given or sent to ' + html(row.name) + '"' + (checked ? ' checked' : '') + '><div class="row-copy"><strong>' + html(row.name) +
-          '</strong>' + (row.notes ? '<small>' + html(row.notes) + '</small>' : '') + '</div><button class="secondary" data-row="' + row.id + '">Edit<span class="sr-only"> ' + html(row.name) + '</span></button></li>';
+          '</strong>' + (row.notes ? '<small>' + html(row.notes) + '</small>' : '') + '</div>' + rowActions(row, 'Edit') + '</li>';
       }).join('') + '</ul>' : '<p class="list-empty">Add the people you want to give or send cards to.</p>');
   }
 
@@ -660,6 +677,22 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     } finally { updating = false; if (input) input.disabled = false; }
   }
 
+  async function removeListEntry(list, row, button) {
+    if (updating) return;
+    updating = true;
+    try {
+      const suffix = list.kind === 'cards' ? ' This also removes their card history.' : '';
+      if (await remove(rowURL(list, row.id), 'Remove “' + row.name + '” from “' + list.name + '”?' + suffix, button)) {
+        if (activeList()?.id === list.id) {
+          (page.querySelector('[data-quick-add] input') || page.querySelector('[data-action="item"]'))?.focus({ preventScroll: true });
+        }
+        toast('Removed from ' + list.name);
+      }
+    } finally {
+      updating = false;
+    }
+  }
+
   page.onclick = event => {
     const tab = event.target.closest('[data-view]');
     if (tab) {
@@ -684,6 +717,12 @@ export async function setupLists({ api, html, closeButton, dialogAction, toast, 
     const list = activeList();
     const product = event.target.closest('[data-product-add]');
     if (product) { addShoppingProduct(list, { productId: product.dataset.productAdd }, product); return; }
+    const removeControl = event.target.closest('[data-remove-row]');
+    if (removeControl) {
+      const item = list?.rows.find(item => item.id === removeControl.dataset.removeRow);
+      if (item) removeListEntry(list, item, removeControl);
+      return;
+    }
     const row = list?.rows.find(row => row.id === event.target.closest('[data-row]')?.dataset.row);
     if (row) (list.kind === 'shopping' ? editShopping : editCard)(list, row);
     switch (event.target.closest('[data-action]')?.dataset.action) {

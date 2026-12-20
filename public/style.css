@@ -354,6 +354,7 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
 .huddle-row { min-height: 54px; display: flex; align-items: center; gap: 9px; padding: 7px 10px; }
 .huddle-row + .huddle-row { border-top: 1px solid var(--line); }
 .row-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row-actions { display: flex; align-items: center; gap: 5px; }
 .row-copy strong, .row-copy small { display: block; }
 .row-copy strong { font-size: 15px; }
 .row-copy small { color: var(--muted); font-size: 12px; margin-top: 2px; }
@@ -378,6 +379,7 @@ body:has(.mobile-sheet[open]) { overflow: hidden; }
   .lists-header h1 { margin: 4px 0 10px; }
   .list-tabs { margin-bottom: 12px; }
   .huddle-row { padding-inline: 7px; }
+  .row-actions button { padding-inline: 8px; }
 }
 .swipe-help { display: none; }
 @media (pointer: coarse) {
