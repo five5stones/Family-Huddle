@@ -29,7 +29,8 @@ internal fun dark(context: Context, config: JSONObject): Boolean = when (config.
 class CalendarReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { draw(context, it) }
-        WidgetWork.refreshFromLifecycle(context)
+        WidgetWork.schedule(context)
+        WidgetWork.refresh(context)
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.webkit.CookieManager
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -30,11 +31,18 @@ internal fun origin(input: String): String? {
 
 internal data class Connection(val server: String, val token: String, val username: String, val expires: Long)
 
+internal data class WidgetSession(val server: String, val cookie: String) {
+    val id = challenge("$server/$cookie")
+}
+
+internal fun huddleCookie(cookies: String?): String? = cookies?.split(';')?.asSequence()
+    ?.map(String::trim)?.firstOrNull { it.matches(Regex("huddle=[a-f0-9]{64}")) }
+
 internal class State(context: Context) {
     private val prefs = context.getSharedPreferences("widget_state", Context.MODE_PRIVATE)
     var server: String
         get() = prefs.getString("server", "") ?: ""
-        set(value) { prefs.edit().putString("server", value).apply() }
+        set(value) = synchronized(lock) { prefs.edit().putString("server", value).apply() }
     val zone: java.time.ZoneId
         get() = java.time.ZoneId.of(prefs.getString("zone", "Europe/London") ?: "Europe/London")
     fun updateZone(value: String) {
@@ -47,24 +55,47 @@ internal class State(context: Context) {
     var interval: Int
         get() = prefs.getInt("interval", 30)
         set(value) { prefs.edit().putInt("interval", value).apply() }
-    var pairing: String
-        get() = secret("pairing").orEmpty()
-        set(value) = saveSecret("pairing", value.takeIf(String::isNotEmpty))
-
-    fun connection(): Connection? {
-        val data = secret("connection")?.let(::JSONObject) ?: return null
-        val expires = data.getLong("expires")
-        if (expires <= System.currentTimeMillis() || data.getString("server") != server) return null
-        return Connection(server, data.getString("token"), data.getString("username"), expires)
+    fun widgetSession(): WidgetSession? {
+        val configured = server
+        if (configured.isEmpty()) return null
+        val cookie = huddleCookie(CookieManager.getInstance().getCookie("$configured/api/v1/widgets/pair/approve")) ?: return null
+        return WidgetSession(configured, cookie)
     }
 
-    fun connect(value: JSONObject) {
+    fun canConnect(session: WidgetSession): Boolean =
+        session.server == server && prefs.getString("paired_session", null) != session.id
+
+    fun connection(): Connection? {
+        val configured = server
+        val data = secret("connection")?.let(::JSONObject) ?: return null
+        val expires = data.getLong("expires")
+        if (expires <= System.currentTimeMillis() || data.getString("server") != configured) return null
+        return Connection(configured, data.getString("token"), data.getString("username"), expires)
+    }
+
+    fun connect(session: WidgetSession, value: JSONObject): Boolean = synchronized(lock) {
+        if (!canConnect(session) || widgetSession() != session || connection() != null) return@synchronized false
         clear()
-        saveSecret("connection", value.put("server", server).toString())
+        saveSecret("connection", value.put("server", session.server).toString())
+        rememberSession(session)
+        true
+    }
+
+    fun endWebSession() = synchronized(lock) {
+        rememberSession(widgetSession())
+        clear()
+    }
+
+    private fun rememberSession(session: WidgetSession?) {
+        if (session != null) prefs.edit().putString("paired_session", session.id).apply()
     }
 
     fun clear(expected: Connection? = null) = synchronized(lock) {
-        if (expected != null && connection() != expected) return@synchronized
+        if (expected != null) {
+            if (connection() != expected) return@synchronized
+            // Keep a device revocation in effect until the user starts a new web session.
+            rememberSession(widgetSession())
+        }
         val edit = prefs.edit().remove("connection").remove("pairing")
         prefs.all.keys.filter { it.startsWith("snapshot:") || it.startsWith("status:") || it.startsWith("history:") }.forEach(edit::remove)
         // Filters can contain household identifiers. Drop them when switching accounts.
@@ -147,11 +178,16 @@ internal object HuddleApi {
         .callTimeout(12, TimeUnit.SECONDS).build()
     private val json = "application/json".toMediaType()
 
-    fun request(server: String, path: String, token: String? = null, method: String = "GET", body: JSONObject? = null): JSONObject {
+    fun request(server: String, path: String, token: String? = null, method: String = "GET", body: JSONObject? = null,
+        session: WidgetSession? = null): JSONObject {
         require(path.startsWith("/") && !path.startsWith("//") && origin(server) == server)
         val builder = Request.Builder().url(server + "/api/v1/widgets" + path)
             .method(method, body?.toString()?.toRequestBody(json))
         if (token != null) builder.header("Authorization", "Bearer $token")
+        if (session != null) {
+            require(session.server == server && path == "/pair/approve" && method == "POST")
+            builder.header("Cookie", session.cookie)
+        }
         client.newCall(builder.build()).execute().use {
             val data = it.body?.string().orEmpty()
             val payload = runCatching { JSONObject(data) }.getOrDefault(JSONObject())

@@ -47,7 +47,8 @@ import java.util.Locale
 abstract class SummaryReceiver : GlanceAppWidgetReceiver() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
-        WidgetWork.refreshFromLifecycle(context)
+        WidgetWork.schedule(context)
+        WidgetWork.refresh(context)
     }
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)

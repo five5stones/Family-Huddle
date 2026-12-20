@@ -1,10 +1,13 @@
 package net.five5stones.familyhuddle
 
 import android.content.Intent
+import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +33,40 @@ class MainActivityTest {
             val web = root.getChildAt(0) as WebView
             assertEquals("https://huddle.example/", shadowOf(web).lastLoadedUrl)
         }
+    }
+
+    @Test fun widgetConnectOpensCalendarWithoutAnApprovalPage() {
+        val intent = Intent().putExtra("screen", "connect-widgets")
+        Robolectric.buildActivity(MainActivity::class.java, intent).setup().use { controller ->
+            val root = controller.get().findViewById<android.widget.FrameLayout>(android.R.id.content)
+                .getChildAt(0) as LinearLayout
+            assertEquals(1, root.childCount)
+            assertEquals("https://huddle.example/", shadowOf(root.getChildAt(0) as WebView).lastLoadedUrl)
+        }
+    }
+
+    @Test fun signingOutBlocksTheOldWidgetSessionAndAllowsTheNextLogin() {
+        val state = State(RuntimeEnvironment.getApplication())
+        val cookies = CookieManager.getInstance()
+        val first = "huddle=" + "a".repeat(64)
+        val second = "huddle=" + "b".repeat(64)
+        cookies.setCookie(state.server, first)
+        val previous = requireNotNull(state.widgetSession())
+        assertEquals(first, previous.cookie)
+        assertTrue(state.canConnect(previous))
+
+        state.endWebSession()
+        assertFalse(state.canConnect(previous))
+        cookies.setCookie(state.server, second)
+        val next = requireNotNull(state.widgetSession())
+        assertEquals(second, next.cookie)
+        assertTrue(state.canConnect(next))
+    }
+
+    @Test fun widgetPairingUsesOnlyTheFamilyHuddleCookie() {
+        val cookie = "huddle=" + "a".repeat(64)
+        assertEquals(cookie, huddleCookie("language=en; other=example; $cookie"))
+        assertNull(huddleCookie("huddle=invalid; other=$cookie"))
     }
 
     @Test fun launcherShortcutStillOpensWidgetSetup() {

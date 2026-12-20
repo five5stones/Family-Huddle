@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -126,8 +127,12 @@ internal object WidgetWork {
     }
 
     fun refresh(context: Context, afterCurrent: Boolean = true) {
-        val request = OneTimeWorkRequestBuilder<SnapshotWorker>()
-            .setInitialDelay(350, TimeUnit.MILLISECONDS).addTag("huddle-widgets").build()
+        val builder = OneTimeWorkRequestBuilder<SnapshotWorker>()
+            .setInitialDelay(350, TimeUnit.MILLISECONDS).addTag("huddle-widgets")
+        if (State(context).connection() == null) {
+            builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        }
+        val request = builder.build()
         // Explicit requests may change the date/filter while a worker is downloading.
         // Queue another pass for them; never cancel a download already in progress.
         val policy = if (afterCurrent) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
@@ -136,7 +141,7 @@ internal object WidgetWork {
 
     @Synchronized
     fun refreshFromLifecycle(context: Context) {
-        if (State(context).connection() == null || installed(context).isEmpty()) return
+        if (installed(context).isEmpty()) return
         val now = SystemClock.elapsedRealtime()
         if (lastAutomaticRefresh?.let { now - it < 30_000 } == true) return
         lastAutomaticRefresh = now
@@ -190,15 +195,39 @@ class RenderWorker(app: Context, params: WorkerParameters) : CoroutineWorker(app
     }
 }
 
+private fun connectWidgetSession(state: State): Connection? {
+    val session = state.widgetSession()?.takeIf(state::canConnect) ?: return null
+    val verifier = randomVerifier()
+    HuddleApi.request(session.server, "/pair/approve", method = "POST",
+        body = JSONObject().put("challenge", challenge(verifier)), session = session)
+    val response = HuddleApi.request(session.server, "/pair/exchange", method = "POST",
+        body = JSONObject().put("verifier", verifier))
+    if (!state.connect(session, response)) {
+        runCatching { HuddleApi.request(session.server, "/disconnect", response.getString("token"), "DELETE") }
+        return null
+    }
+    return state.connection()
+}
+
 class SnapshotWorker(app: Context, params: WorkerParameters) : CoroutineWorker(app, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         WidgetWork.mutex.withLock {
             val context = applicationContext
             val state = State(context)
-            val connection = state.connection()
+            state.clearExpired()
             val widgets = WidgetWork.installed(context)
+            val connection = state.connection() ?: if (widgets.isNotEmpty()) {
+                try {
+                    connectWidgetSession(state)?.also { WidgetWork.schedule(context) }
+                } catch (error: IOException) {
+                    WidgetWork.draw(context)
+                    if (error is HttpProblem && error.status in 400..499 && error.status != 429) {
+                        return@withLock Result.success()
+                    }
+                    return@withLock Result.retry()
+                }
+            } else null
             if (connection == null) {
-                state.clearExpired()
                 WidgetWork.draw(context)
                 return@withLock Result.success()
             }

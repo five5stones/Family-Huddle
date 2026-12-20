@@ -9,9 +9,8 @@ Back up your installation, then deploy this revision with your normal [Docker up
 ## Install and connect
 
 1. Install the APK on Android 10 or later. Open the download and allow installation from that source when prompted. You can also run `adb install -r family-huddle.apk` from a development computer.
-2. Open **Family Huddle**, enter your server's HTTPS address, such as `https://huddle.example.org`, and choose **Save server**. The app then opens your Family Huddle calendar.
-3. Long-press an empty part of the Android home screen and choose **Widgets → Family Huddle**. Pick a widget to place it. You can also use the widget’s reconfigure control to change its filters on launchers that offer it.
-4. To connect widgets to your account, tap **Connect Family Huddle** on a widget or long-press the Family Huddle app icon and pick **Widget setup**. Sign in if asked, then choose **Approve device**. The app finishes connecting automatically. If it stays on the approval page, tap **Finish widget connection** within five minutes.
+2. Open **Family Huddle**, enter your server's HTTPS address, such as `https://huddle.example.org`, and choose **Save server**. Sign in to your Family Huddle account.
+3. Long-press an empty part of the Android home screen and choose **Widgets → Family Huddle**. Place a widget and it will load data from the account signed in to the app. Some launchers open widget settings during placement. Choose **Save widget** to use the defaults. You can also change the filters later from **Widget setup**.
 
 Each widget can be resized. The calendar is best at full width, and the prices widget shows product and basket details at larger sizes. The compact calendar agenda is optional. Month-grid mode is not included in this version.
 
@@ -24,7 +23,7 @@ Each widget can be resized. The calendar is best at full width, and the prices w
 
 Tasks use the existing reminder records, which have dates and assignees. This version has no separate task priority or task due-time fields. Price summaries come from the existing backend. Missing receipt totals and unavailable price comparisons are shown as empty states. Widget checks require an online confirmation. Android schedules background refresh at roughly 30-minute intervals by default, with 15- and 60-minute options. Cached data is marked when stale, is encrypted with an Android Keystore key, and expires after 24 hours. Choose **Hide names** or **Hide prices** in the widget settings if others can see your Android home screen.
 
-Device access is scoped to widget reads and explicit shopping/reminder completion. The approval exchanges a short-lived, single-use challenge for a device credential. It expires within 30 days or when its linked web session expires, whichever comes first. Use **Security → Linked Android devices** on the website to revoke one. A web sign-out revokes its paired credentials. Native disconnection clears local widget data and pending work immediately. A device revoked elsewhere clears its cached data when it next reaches the server.
+Device access is scoped to widget reads and explicit shopping/reminder completion. The app uses its signed-in session to exchange a short-lived, single-use challenge for a device credential. It expires within 30 days or when its linked web session expires, whichever comes first. Use **Security → Linked Android devices** on the website to revoke one. A web sign-out revokes its paired credentials. Native disconnection clears local widget data and pending work immediately. A device revoked elsewhere clears its cached data when it next reaches the server. Sign in again to reconnect widgets after revoking a device.
 
 ## Build
 
@@ -46,7 +45,7 @@ The API lives under `/api/v1/widgets`. All responses use `Cache-Control: no-stor
 
 | Endpoint | Authentication and data |
 | --- | --- |
-| `POST /pair/approve` | Signed-in web session and explicit consent. Accepts the SHA-256 hex digest of a randomly generated device verifier. |
+| `POST /pair/approve` | Signed-in web session. Accepts the SHA-256 hex digest of a randomly generated device verifier. |
 | `POST /pair/exchange` | Rate-limited. Accepts the matching verifier once and returns a bearer token with expiry and username. |
 | `GET /devices`, `DELETE /devices/:id` | Signed-in web session, scoped to that account. Lists or revokes paired device IDs. |
 | `GET /profile` | Bearer credential. Returns timezone, household date and filter options. |

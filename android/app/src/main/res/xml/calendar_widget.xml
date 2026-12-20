@@ -5,5 +5,5 @@
     android:initialLayout="@layout/widget_loading" android:previewLayout="@layout/calendar_preview"
     android:previewImage="@drawable/huddle_icon" android:updatePeriodMillis="0"
     android:configure="net.five5stones.familyhuddle.ConfigureWidgetActivity"
-    android:widgetFeatures="reconfigurable" android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" android:widgetCategory="home_screen"
     android:description="@string/calendar_label"/>
