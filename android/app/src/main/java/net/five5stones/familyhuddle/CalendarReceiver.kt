@@ -138,11 +138,11 @@ class CalendarReceiver : AppWidgetProvider() {
                 view.setOnClickPendingIntent(target, control(context, id, action))
             }
             view.setTextColor(R.id.refresh, accent)
-            view.setOnClickPendingIntent(R.id.refresh, if (frame.connected) control(context, id, "refresh") else widgetOpen(context, "settings"))
+            view.setOnClickPendingIntent(R.id.refresh, control(context, id, "refresh"))
             view.setTextColor(R.id.add, accent)
             val activeDate = if (today in range.first..range.last) today else range.first
-            view.setOnClickPendingIntent(R.id.add, if (frame.connected) widgetOpen(context, "add-event", activeDate.toString()) else widgetOpen(context, "settings"))
-            view.setOnClickPendingIntent(R.id.range, widgetOpen(context, if (frame.connected) "day" else "settings", activeDate.toString()))
+            view.setOnClickPendingIntent(R.id.add, widgetOpen(context, "add-event", activeDate.toString()))
+            view.setOnClickPendingIntent(R.id.range, widgetOpen(context, "day", activeDate.toString()))
             view.removeAllViews(R.id.calendar_rows)
             var rowPosition = 0
             fun addChild(parent: RemoteViews, container: Int, child: RemoteViews, position: Int) {
@@ -178,7 +178,7 @@ class CalendarReceiver : AppWidgetProvider() {
                 view.setContentDescription(heading,
                     date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)) + if (selected) ", today" else "")
                 view.setInt(heading, "setBackgroundColor", if (selected) ColorUtils.blendARGB(base, accent, .22f) else Color.TRANSPARENT)
-                view.setOnClickPendingIntent(heading, widgetOpen(context, if (frame.connected) "day" else "settings", date.toString()))
+                view.setOnClickPendingIntent(heading, widgetOpen(context, "day", date.toString()))
             }
 
             if (frame.agenda) {
@@ -220,7 +220,7 @@ class CalendarReceiver : AppWidgetProvider() {
             view.setTextColor(R.id.calendar_status, accent)
             view.setTextViewText(R.id.calendar_status, frame.status)
             view.setViewVisibility(R.id.calendar_status, if (frame.status.isEmpty()) View.GONE else View.VISIBLE)
-            view.setOnClickPendingIntent(R.id.calendar_status, if (frame.connected) control(context, id, "refresh") else widgetOpen(context, "settings"))
+            view.setOnClickPendingIntent(R.id.calendar_status, if (frame.connected) control(context, id, "refresh") else widgetOpen(context, "connect-widgets"))
             return view
         }
 

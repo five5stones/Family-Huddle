@@ -11,7 +11,7 @@ Back up your installation, then deploy this revision with your normal [Docker up
 1. Install the APK on Android 10 or later. Open the download and allow installation from that source when prompted. You can also run `adb install -r family-huddle.apk` from a development computer.
 2. Open **Family Huddle**, enter your server's HTTPS address, such as `https://huddle.example.org`, and choose **Save server**. The app then opens your Family Huddle calendar.
 3. Long-press an empty part of the Android home screen and choose **Widgets → Family Huddle**. Pick a widget to place it. You can also use the widget’s reconfigure control to change its filters on launchers that offer it.
-4. To connect widgets to your account, tap **Connect Family Huddle** on a widget or long-press the Family Huddle app icon and pick **Widget setup**. Choose **Sign in and approve widgets**, then **Approve device** on the Family Huddle page. Tap **Back to widget setup** and choose **Finish connection** within five minutes of approval.
+4. To connect widgets to your account, tap **Connect Family Huddle** on a widget or long-press the Family Huddle app icon and pick **Widget setup**. Sign in if asked, then choose **Approve device**. The app finishes connecting automatically. If it stays on the approval page, tap **Finish widget connection** within five minutes.
 
 Each widget can be resized. The calendar is best at full width, and the prices widget shows product and basket details at larger sizes. The compact calendar agenda is optional. Month-grid mode is not included in this version.
 

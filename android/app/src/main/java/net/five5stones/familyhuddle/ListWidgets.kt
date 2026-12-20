@@ -93,7 +93,7 @@ internal open class SummaryWidget(private val kind: WidgetKind) : GlanceAppWidge
             Column(GlanceModifier.fillMaxSize().background(palette.surface).cornerRadius(18.dp).padding(9.dp)) {
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Label(list?.optString("name") ?: kind.title, palette.text, 14, GlanceModifier.defaultWeight()
-                        .clickable(actionStartActivity(if (connected) target else widgetActivity(context, "settings"))), bold = true)
+                        .clickable(actionStartActivity(if (connected) target else widgetActivity(context, "connect-widgets"))), bold = true)
                     if (connected && (width >= 170.dp || kind == WidgetKind.PRICES)) {
                         Label("↻", palette.accent, 18, GlanceModifier.clickable(actionRunCallback<RefreshAction>()).padding(horizontal = 6.dp))
                         if (kind == WidgetKind.TASKS || kind == WidgetKind.SHOPPING) {
@@ -105,7 +105,7 @@ internal open class SummaryWidget(private val kind: WidgetKind) : GlanceAppWidge
                 }
                 if (!connected) {
                     Label("Connect widgets", palette.accent, 12, GlanceModifier.padding(top = 6.dp)
-                        .clickable(actionStartActivity(widgetActivity(context, "settings"))))
+                        .clickable(actionStartActivity(widgetActivity(context, "connect-widgets"))))
                 } else if (data == null) {
                     Label(status.ifEmpty { "Loading · tap to refresh" }, palette.accent, 11,
                         GlanceModifier.clickable(actionRunCallback<RefreshAction>()).padding(top = 4.dp))

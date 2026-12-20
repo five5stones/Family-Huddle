@@ -37,6 +37,22 @@ class CalendarWidgetTest {
         assertEquals(disconnected.widgetId, request.getIntExtra("widget", -1))
     }
 
+    @Test fun disconnectedCalendarDateAndAddButtonsOpenTheCalendar() {
+        val context = RuntimeEnvironment.getApplication()
+        val widget = CalendarReceiver.render(context, disconnected).apply(context, FrameLayout(context))
+
+        assertTrue(widget.findViewById<View>(R.id.calendar_day_1).performClick())
+        val day = shadowOf(context).nextStartedActivity
+        assertEquals("day", day.getStringExtra("screen"))
+        assertEquals("2026-12-14", day.getStringExtra("date"))
+
+        assertTrue(widget.findViewById<View>(R.id.add).performClick())
+        assertEquals("add-event", shadowOf(context).nextStartedActivity.getStringExtra("screen"))
+
+        assertTrue(widget.findViewById<View>(R.id.calendar_status).performClick())
+        assertEquals("connect-widgets", shadowOf(context).nextStartedActivity.getStringExtra("screen"))
+    }
+
     @Test fun launcherHasSpaceForEveryDateAtNormalAndLargeFontSizes() {
         val context = RuntimeEnvironment.getApplication()
         for (scale in listOf(1f, 1.5f)) {

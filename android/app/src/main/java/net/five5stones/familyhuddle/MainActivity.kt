@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
 import android.webkit.CookieManager
@@ -81,6 +83,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var showingSettings = false
     private var approvingWidgets = false
+    private var exchangingWidgets = false
+    private val pairingHandler = Handler(Looper.getMainLooper())
     private var upload: ValueCallback<Array<Uri>>? = null
     private var captureUri: Uri? = null
     private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -118,9 +122,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun display(intent: Intent) {
-        if (state.server.isEmpty() || intent.action == "net.five5stones.familyhuddle.WIDGET_SETTINGS" ||
-            intent.getStringExtra("screen") == "settings") settings()
-        else open(Navigation.route(intent))
+        val screen = intent.getStringExtra("screen")
+        when {
+            state.server.isEmpty() -> settings(connectAfterSaving = screen == "connect-widgets")
+            intent.action == "net.five5stones.familyhuddle.WIDGET_SETTINGS" || screen == "settings" -> settings()
+            screen == "connect-widgets" && state.connection() == null -> beginWidgetApproval()
+            else -> open(Navigation.route(intent))
+        }
     }
 
     private fun prepareWeb() {
@@ -138,7 +146,13 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
                 val uri = request.url
-                if (uri.path == "/session" && origin("https://" + uri.encodedAuthority) == state.server &&
+                if (request.method == "POST" && uri.path == "/api/v1/widgets/pair/approve" &&
+                    uri.scheme == "https" && origin("https://" + uri.encodedAuthority) == state.server) {
+                    pairingHandler.post {
+                        if (approvingWidgets) finishWidgetApproval(state.pairing, retries = 3)
+                    }
+                }
+                if (uri.path == "/session" && uri.scheme == "https" && origin("https://" + uri.encodedAuthority) == state.server &&
                     request.method in setOf("DELETE", "POST") && state.connection() != null) {
                     state.clear()
                     WidgetWork.cancel(this@MainActivity)
@@ -208,9 +222,50 @@ class MainActivity : ComponentActivity() {
         showingSettings = false
         approvingWidgets = approval
         root.removeAllViews()
-        if (approval) root.button("Back to widget setup") { settings() }
+        if (approval) root.button("Finish widget connection") {
+            finishWidgetApproval(state.pairing, onFailure = ::showPairingMessage)
+        }
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         if (reload || web.url.isNullOrBlank()) web.loadUrl(state.server + path)
+    }
+
+    private fun beginWidgetApproval() {
+        val verifier = randomVerifier()
+        state.pairing = verifier
+        open("/?connect=android#widget-pair=" + challenge(verifier), approval = true)
+    }
+
+    private fun showPairingMessage(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun finishWidgetApproval(verifier: String, retries: Int = 0, onFailure: ((String) -> Unit)? = null) {
+        if (exchangingWidgets || verifier.isEmpty() || state.pairing != verifier || isDestroyed || isFinishing) return
+        val server = state.server
+        exchangingWidgets = true
+        executor.execute {
+            val result = runCatching { HuddleApi.request(server, "/pair/exchange", method = "POST",
+                body = JSONObject().put("verifier", verifier)) }
+            runOnUiThread {
+                exchangingWidgets = false
+                if (isDestroyed || isFinishing || state.server != server || state.pairing != verifier) return@runOnUiThread
+                result.onSuccess {
+                    state.connect(it)
+                    WidgetWork.schedule(this)
+                    WidgetWork.refresh(this)
+                    if (approvingWidgets || showingSettings) open("/")
+                    showPairingMessage("Widgets connected")
+                }.onFailure { error ->
+                    if (retries > 0 && approvingWidgets && error is HttpProblem && error.status == 404) {
+                        // The WebView hook runs as the approval POST starts, before the server commits it.
+                        pairingHandler.postDelayed({ finishWidgetApproval(verifier, retries - 1) }, 1_500)
+                    } else {
+                        val report = onFailure ?: if (approvingWidgets) ::showPairingMessage else null
+                        report?.invoke(error.message ?: "Widget connection failed.")
+                    }
+                }
+            }
+        }
     }
 
     private fun disconnect(after: () -> Unit) {
@@ -226,7 +281,7 @@ class MainActivity : ComponentActivity() {
         after()
     }
 
-    private fun settings() {
+    private fun settings(connectAfterSaving: Boolean = false) {
         showingSettings = true
         approvingWidgets = false
         root.removeAllViews()
@@ -246,7 +301,10 @@ class MainActivity : ComponentActivity() {
             val next = origin(address.text.toString())
             if (next == null) message.text = "Enter an HTTPS server address without a path."
             else if (next == state.server) settings()
-            else if (state.server.isEmpty()) { state.server = next; open("/") }
+            else if (state.server.isEmpty()) {
+                state.server = next
+                if (connectAfterSaving) beginWidgetApproval() else open("/")
+            }
             else android.app.AlertDialog.Builder(this).setMessage("Changing server disconnects this phone and clears widget data.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Change server") { _, _ ->
                     disconnect { state.server = next; settings() }
@@ -257,28 +315,9 @@ class MainActivity : ComponentActivity() {
         val connected = state.connection()
         body.text(connected?.let { "Widgets connected as ${it.username}" } ?: "Widgets are disconnected")
         if (connected == null) {
-            body.button("Sign in and approve widgets") {
-                val verifier = randomVerifier()
-                state.pairing = verifier
-                open("/?connect=android#widget-pair=" + challenge(verifier), approval = true)
-            }
+            body.button("Sign in and approve widgets", ::beginWidgetApproval)
             if (state.pairing.isNotEmpty()) body.button("Finish connection") {
-                val server = state.server
-                val verifier = state.pairing
-                message.text = "Connecting…"
-                executor.execute {
-                    val result = runCatching { HuddleApi.request(server, "/pair/exchange", method = "POST",
-                        body = JSONObject().put("verifier", verifier)) }
-                    runOnUiThread {
-                        if (state.server != server || state.pairing != verifier) return@runOnUiThread
-                        result.onSuccess {
-                            state.connect(it)
-                            WidgetWork.schedule(this)
-                            WidgetWork.refresh(this)
-                            open("/")
-                        }.onFailure { message.text = it.message ?: "Connection failed." }
-                    }
-                }
+                finishWidgetApproval(state.pairing) { message.text = it }
             }
         } else {
             body.button("Disconnect widgets and sign out on this phone") { disconnect { settings() } }
@@ -313,6 +352,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         upload?.onReceiveValue(null)
+        pairingHandler.removeCallbacksAndMessages(null)
         executor.shutdown()
         (web.parent as? LinearLayout)?.removeView(web)
         web.destroy()

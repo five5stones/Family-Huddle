@@ -60,7 +60,7 @@ class ConfigureWidgetActivity : Activity() {
         val connection = state.connection()
         if (connection == null) {
             info.text = "Connect in Family Huddle to load lists, stores and member filters."
-            body.button("Open Widgets & Settings") { startActivity(widgetActivity(this, "settings")) }
+            body.button("Connect Family Huddle") { startActivity(widgetActivity(this, "connect-widgets")) }
         } else {
             save.isEnabled = false
             info.text = "Loading filters…"
