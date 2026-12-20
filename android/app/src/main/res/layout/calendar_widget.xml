@@ -13,6 +13,7 @@
         <TextView android:id="@+id/add" android:layout_width="30dp" android:layout_height="match_parent"
             android:gravity="center" android:text="+" android:contentDescription="Add event" android:textSize="22sp"/>
     </LinearLayout>
+    <include layout="@layout/calendar_headings"/>
     <LinearLayout android:id="@+id/calendar_rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
     <TextView android:id="@+id/calendar_status" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:maxLines="1" android:ellipsize="end" android:textSize="10sp" android:paddingTop="2dp"/>

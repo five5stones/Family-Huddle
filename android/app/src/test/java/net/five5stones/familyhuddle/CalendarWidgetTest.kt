@@ -1,0 +1,80 @@
+package net.five5stones.familyhuddle
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "en-rGB-mdpi")
+class CalendarWidgetTest {
+    private val first = LocalDate.parse("2026-12-14")
+    private val disconnected = CalendarFrame(1, first, first.plusDays(6), false, false, false, 4, emptyList(), "Connect Family Huddle")
+
+    @Test fun launcherHasSpaceForEveryDateAtNormalAndLargeFontSizes() {
+        val context = RuntimeEnvironment.getApplication()
+        for (scale in listOf(1f, 1.5f)) {
+            val config = android.content.res.Configuration(context.resources.configuration).apply { fontScale = scale }
+            val host = context.createConfigurationContext(config)
+            val widget = CalendarReceiver.render(host, disconnected).apply(host, FrameLayout(host))
+            widget.measure(View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(128, View.MeasureSpec.EXACTLY))
+            widget.layout(0, 0, 220, 128)
+            val headings = widget.findViewById<LinearLayout>(R.id.calendar_headings)
+            val status = widget.findViewById<TextView>(R.id.calendar_status)
+            assertEquals(7, headings.childCount)
+            assertTrue(headings.bottom <= status.top)
+            assertEquals(disconnected.status, status.text.toString())
+            for (i in 0 until headings.childCount) {
+                val column = headings.getChildAt(i) as ViewGroup
+                val day = column.getChildAt(0) as TextView
+                val number = column.getChildAt(1) as TextView
+                assertEquals((14 + i).toString(), number.text.toString())
+                assertEquals(0, number.layout.getEllipsisCount(0))
+                assertTrue(day.bottom <= number.top)
+                assertTrue(number.bottom <= column.height)
+                assertTrue(number.height >= number.lineHeight)
+            }
+        }
+    }
+
+    @Test fun aPopulatedWeekKeepsTheDatesAboveTheEvents() {
+        val context = RuntimeEnvironment.getApplication()
+        val events = listOf(DayEvent("holiday", first, first.plusDays(2), "", "Holiday", "#51418b"),
+            DayEvent("appointment", first, first, "10:00", "Appointment", "#bf5738"))
+        val widget = CalendarReceiver.render(context, disconnected.copy(connected = true, events = events, status = ""))
+            .apply(context, FrameLayout(context))
+        widget.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY))
+        widget.layout(0, 0, 320, 220)
+        val headings = widget.findViewById<LinearLayout>(R.id.calendar_headings)
+        val rows = widget.findViewById<LinearLayout>(R.id.calendar_rows)
+        assertEquals(headings.bottom, rows.top)
+        assertEquals(2, rows.childCount)
+        assertEquals("Holiday", rows.getChildAt(0).findViewById<TextView>(R.id.chip).text.toString())
+        assertEquals("Appointment", rows.getChildAt(1).findViewById<TextView>(R.id.chip).text.toString())
+    }
+
+    @Test fun repeatedLauncherCallbacksReuseThePreviousFrame() {
+        val frames = CalendarFrames()
+        assertTrue(frames.changed(disconnected))
+        frames.record(disconnected)
+        assertFalse(frames.changed(disconnected.copy()))
+        assertTrue(frames.changed(disconnected.copy(widgetId = 2)))
+        assertTrue(frames.changed(disconnected.copy(first = first.plusWeeks(1))))
+        assertTrue(frames.changed(disconnected.copy(lanes = 3)))
+        assertTrue(frames.changed(disconnected.copy(connected = true, status = "")))
+        frames.forget(disconnected.widgetId)
+        assertTrue(frames.changed(disconnected))
+    }
+}

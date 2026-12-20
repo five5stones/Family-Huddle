@@ -1,0 +1,32 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/calendar_headings" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="horizontal">
+    <LinearLayout android:id="@+id/calendar_day_1" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_1" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_1" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_2" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_2" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_2" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_3" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_3" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_3" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_4" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_4" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_4" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_5" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_5" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_5" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_6" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_6" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_6" style="@style/CalendarDate"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/calendar_day_7" style="@style/CalendarDay">
+        <TextView android:id="@+id/calendar_weekday_7" style="@style/CalendarWeekday"/>
+        <TextView android:id="@+id/calendar_date_7" style="@style/CalendarDate"/>
+    </LinearLayout>
+</LinearLayout>

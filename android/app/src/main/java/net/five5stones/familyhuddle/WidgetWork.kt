@@ -187,19 +187,26 @@ class SnapshotWorker(app: Context, params: WorkerParameters) : CoroutineWorker(a
                 return@withLock Result.success()
             }
             val fetched = mutableMapOf<String, kotlin.Result<JSONObject>>()
+            fun fetch(path: String) = fetched.getOrPut(path) {
+                runCatching { HuddleApi.request(connection.server, path, connection.token) }
+            }
             for ((kind, id) in widgets) {
                 if (state.connection() != connection) break
-                val path = widgetPath(kind, state.config(id), state.zone)
-                val result = fetched.getOrPut(path) { runCatching { HuddleApi.request(connection.server, path, connection.token) } }
+                val config = state.config(id)
+                var path = widgetPath(kind, config, state.zone)
+                var result = fetch(path)
+                if (state.connection() != connection) break
+                result.getOrNull()?.let { state.updateZone(it.optString("timezone")) }
+                val adjusted = widgetPath(kind, config, state.zone)
+                if (path != adjusted) {
+                    path = adjusted
+                    result = fetch(path)
+                }
+                if (state.connection() != connection) break
+                if (WidgetKind.of(context, id) != kind || widgetPath(kind, state.config(id), state.zone) != path) continue
                 result.onSuccess { response ->
-                    state.updateZone(response.optString("timezone"))
-                    if (WidgetKind.of(context, id) == kind && state.connection() == connection &&
-                        widgetPath(kind, state.config(id), state.zone) == path) {
-                        state.saveSnapshot(id, path, response, connection)
-                        if (!state.status(id).startsWith("Update failed")) state.status(id, "")
-                    } else if (state.connection() == connection && kind == WidgetKind.CALENDAR) {
-                        WidgetWork.refresh(context)
-                    }
+                    state.saveSnapshot(id, path, response, connection)
+                    if (!state.status(id).startsWith("Update failed")) state.status(id, "")
                 }.onFailure { error ->
                     if (error is HttpProblem && error.status == 401) state.clear(connection)
                     else if (state.connection() == connection) state.status(id,

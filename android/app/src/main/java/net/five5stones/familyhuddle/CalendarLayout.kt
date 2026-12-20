@@ -31,3 +31,21 @@ internal fun weekLayout(first: LocalDate, events: List<DayEvent>, height: Int): 
     rows.drop(height).flatten().forEach { cell -> (cell.first..cell.last).forEach { hidden[it]++ } }
     return WeekLayout(rows.take(height).map { it.sortedBy(EventCell::first) }, hidden)
 }
+
+// Keep the launcher from reinflating an unchanged widget after a size or sync callback.
+internal data class CalendarFrame(val widgetId: Int, val first: LocalDate, val today: LocalDate, val night: Boolean,
+    val connected: Boolean, val agenda: Boolean, val lanes: Int, val events: List<DayEvent>, val status: String)
+
+internal class CalendarFrames {
+    private val frames = mutableMapOf<Int, CalendarFrame>()
+
+    fun changed(frame: CalendarFrame) = frames[frame.widgetId] != frame
+    fun record(frame: CalendarFrame) { frames[frame.widgetId] = frame }
+    fun forget(id: Int) { frames.remove(id) }
+}
+
+internal fun calendarLanes(height: Int, fontScale: Float): Int {
+    val scale = fontScale.coerceAtLeast(1f)
+    // Reserve room for the header, the two-line dates, and overflow/status.
+    return ((height - 44 - maxOf(38f, 33 * scale) - 31 * scale) / maxOf(16f, 15 * scale)).toInt().coerceIn(0, 8)
+}

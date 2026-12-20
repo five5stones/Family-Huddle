@@ -28,15 +28,20 @@ internal fun dark(context: Context, config: JSONObject): Boolean = when (config.
 class CalendarReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { draw(context, it) }
-        WidgetWork.schedule(context)
-        WidgetWork.refresh(context)
+        if (State(context).connection() != null) {
+            WidgetWork.schedule(context)
+            WidgetWork.refresh(context)
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
         draw(context, id)
     }
 
-    override fun onDeleted(context: Context, ids: IntArray) = WidgetWork.deleted(context, ids)
+    override fun onDeleted(context: Context, ids: IntArray) {
+        synchronized(lastFrame) { ids.forEach(lastFrame::forget) }
+        WidgetWork.deleted(context, ids)
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "net.five5stones.familyhuddle.CALENDAR") {
@@ -51,18 +56,30 @@ class CalendarReceiver : AppWidgetProvider() {
             "previous" -> config.put("cursor", week(config, state.zone).first.minusWeeks(1).toString())
             "next" -> config.put("cursor", week(config, state.zone).first.plusWeeks(1).toString())
             "today" -> config.remove("cursor")
+            "refresh" -> {
+                if (state.connection() != null) WidgetWork.refresh(context)
+                return
+            }
+            else -> return
         }
         state.saveConfig(id, config)
         state.status(id, "")
         draw(context, id)
-        WidgetWork.refresh(context)
+        if (state.connection() != null) WidgetWork.refresh(context)
     }
 
     companion object {
+        private val lastFrame = CalendarFrames()
+        private val headings = listOf(R.id.calendar_day_1, R.id.calendar_day_2, R.id.calendar_day_3,
+            R.id.calendar_day_4, R.id.calendar_day_5, R.id.calendar_day_6, R.id.calendar_day_7)
+        private val weekdays = listOf(R.id.calendar_weekday_1, R.id.calendar_weekday_2, R.id.calendar_weekday_3,
+            R.id.calendar_weekday_4, R.id.calendar_weekday_5, R.id.calendar_weekday_6, R.id.calendar_weekday_7)
+        private val dates = listOf(R.id.calendar_date_1, R.id.calendar_date_2, R.id.calendar_date_3,
+            R.id.calendar_date_4, R.id.calendar_date_5, R.id.calendar_date_6, R.id.calendar_date_7)
         private val resources = listOf(R.layout.calendar_cell_1, R.layout.calendar_cell_2, R.layout.calendar_cell_3,
             R.layout.calendar_cell_4, R.layout.calendar_cell_5, R.layout.calendar_cell_6, R.layout.calendar_cell_7)
 
-        internal fun draw(context: Context, id: Int) {
+        internal fun draw(context: Context, id: Int) = synchronized(lastFrame) {
             val manager = AppWidgetManager.getInstance(context)
             val state = State(context)
             val config = state.config(id)
@@ -71,7 +88,39 @@ class CalendarReceiver : AppWidgetProvider() {
             val path = widgetPath(WidgetKind.CALENDAR, config, state.zone)
             val saved = state.snapshot(id, path)
             val data = saved?.optJSONObject("data")
+            val connected = state.connection() != null
+            val options = manager.getAppWidgetOptions(id)
+            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
+            val lanes = calendarLanes(height, context.resources.configuration.fontScale)
             val night = dark(context, config)
+            val events = data?.objects("entries").orEmpty().mapNotNull { entry ->
+                runCatching { DayEvent(entry.getString("id"), LocalDate.parse(entry.getString("date")),
+                    LocalDate.parse(entry.optString("endDate", entry.getString("date"))), entry.optString("time"),
+                    if (config.optBoolean("private")) "Busy" else entry.getString("title"), entry.getString("color")) }.getOrNull()
+            }
+            val status = when {
+                !connected -> "Connect Family Huddle"
+                state.status(id).isNotEmpty() -> state.status(id)
+                data == null -> "Loading week · tap to refresh"
+                data.optBoolean("truncated") -> "More entries in Family Huddle"
+                System.currentTimeMillis() - (saved?.optLong("time") ?: 0L) > 40 * 60_000 -> "Saved calendar · tap to refresh"
+                events.isEmpty() -> "No entries this week"
+                else -> ""
+            }
+            val agenda = config.optBoolean("agenda")
+            val frame = CalendarFrame(id, range.first, today, night, connected, agenda, lanes, events, status)
+            if (!lastFrame.changed(frame)) return@synchronized
+            manager.updateAppWidget(id, render(context, frame))
+            lastFrame.record(frame)
+        }
+
+        internal fun render(context: Context, frame: CalendarFrame): RemoteViews {
+            val range = WeekRange(frame.first)
+            val today = frame.today
+            val events = frame.events
+            val lanes = frame.lanes
+            val night = frame.night
+            val id = frame.widgetId
             val ink = Color.parseColor(if (night) "#faf5ff" else "#26213a")
             val accent = Color.parseColor(if (night) "#ded0ff" else "#51418b")
             val base = Color.parseColor(if (night) "#262238" else "#fcfaff")
@@ -85,17 +134,9 @@ class CalendarReceiver : AppWidgetProvider() {
             }
             view.setTextColor(R.id.add, accent)
             val activeDate = if (today in range.first..range.last) today else range.first
-            view.setOnClickPendingIntent(R.id.add, widgetOpen(context, "add-event", activeDate.toString()))
-            view.setOnClickPendingIntent(R.id.range, widgetOpen(context, if (state.connection() == null) "settings" else "day", activeDate.toString()))
+            view.setOnClickPendingIntent(R.id.add, if (frame.connected) widgetOpen(context, "add-event", activeDate.toString()) else widgetOpen(context, "settings"))
+            view.setOnClickPendingIntent(R.id.range, widgetOpen(context, if (frame.connected) "day" else "settings", activeDate.toString()))
             view.removeAllViews(R.id.calendar_rows)
-            val options = manager.getAppWidgetOptions(id)
-            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 160)
-            val lanes = ((height - 79) / 16).coerceIn(0, 8)
-            val events = data?.objects("entries").orEmpty().mapNotNull { entry ->
-                runCatching { DayEvent(entry.getString("id"), LocalDate.parse(entry.getString("date")),
-                    LocalDate.parse(entry.optString("endDate", entry.getString("date"))), entry.optString("time"),
-                    if (config.optBoolean("private")) "Busy" else entry.getString("title"), entry.getString("color")) }.getOrNull()
-            }
             fun row() = RemoteViews(context.packageName, R.layout.calendar_row)
             fun cell(row: RemoteViews, width: Int, text: String, label: String, size: Float, background: Int, foreground: Int,
                 edge: Int = Color.TRANSPARENT, click: PendingIntent? = null, center: Boolean = false) {
@@ -112,21 +153,23 @@ class CalendarReceiver : AppWidgetProvider() {
             }
             fun drawRow(row: RemoteViews) = view.addView(R.id.calendar_rows, row)
 
-            val headings = row()
-            for (index in 0..6) {
+            for ((index, heading) in headings.withIndex()) {
                 val date = range.first.plusDays(index.toLong())
                 val day = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.UK)
                 val weekend = date.dayOfWeek in listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
                 val selected = date == today
-                cell(headings, 1, day + " " + date.dayOfMonth, date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)) +
-                    if (selected) ", today" else "", 11f,
-                    if (selected) ColorUtils.blendARGB(base, accent, .22f) else Color.TRANSPARENT,
-                    if (selected || weekend) accent else ink, if (weekend) accent else Color.TRANSPARENT,
-                    widgetOpen(context, "day", date.toString()), center = true)
+                val color = if (selected || weekend) accent else ink
+                view.setTextViewText(weekdays[index], day)
+                view.setTextColor(weekdays[index], color)
+                view.setTextViewText(dates[index], date.dayOfMonth.toString())
+                view.setTextColor(dates[index], color)
+                view.setContentDescription(heading,
+                    date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)) + if (selected) ", today" else "")
+                view.setInt(heading, "setBackgroundColor", if (selected) ColorUtils.blendARGB(base, accent, .22f) else Color.TRANSPARENT)
+                view.setOnClickPendingIntent(heading, widgetOpen(context, if (frame.connected) "day" else "settings", date.toString()))
             }
-            drawRow(headings)
 
-            if (config.optBoolean("agenda")) {
+            if (frame.agenda) {
                 for (event in events.sortedWith(compareBy<DayEvent> { it.start }.thenBy { it.time }).take(lanes + 1)) {
                     val row = row()
                     val caption = event.start.format(DateTimeFormatter.ofPattern("EEE d", Locale.UK)) + " · " +
@@ -162,20 +205,11 @@ class CalendarReceiver : AppWidgetProvider() {
                     drawRow(row)
                 }
             }
-            val status = when {
-                state.connection() == null -> "Connect Family Huddle"
-                state.status(id).isNotEmpty() -> state.status(id)
-                data == null -> "Loading week · tap to refresh"
-                data.optBoolean("truncated") -> "More entries in Family Huddle"
-                System.currentTimeMillis() - (saved?.optLong("time") ?: 0L) > 40 * 60_000 -> "Saved calendar · tap to refresh"
-                events.isEmpty() -> "No entries this week"
-                else -> ""
-            }
             view.setTextColor(R.id.calendar_status, accent)
-            view.setTextViewText(R.id.calendar_status, status)
-            view.setViewVisibility(R.id.calendar_status, if (status.isEmpty()) View.GONE else View.VISIBLE)
-            view.setOnClickPendingIntent(R.id.calendar_status, if (state.connection() == null) widgetOpen(context, "settings") else control(context, id, "refresh"))
-            manager.updateAppWidget(id, view)
+            view.setTextViewText(R.id.calendar_status, frame.status)
+            view.setViewVisibility(R.id.calendar_status, if (frame.status.isEmpty()) View.GONE else View.VISIBLE)
+            view.setOnClickPendingIntent(R.id.calendar_status, if (frame.connected) control(context, id, "refresh") else widgetOpen(context, "settings"))
+            return view
         }
 
         private fun title(range: WeekRange): String {
