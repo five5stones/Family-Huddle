@@ -533,6 +533,56 @@ function renderSecurity(enabled, setup, recoveryCodes) {
   });
 }
 
+async function linkWall(dialog) {
+ const section=document.createElement('section')
+ section.innerHTML='<h3>Link Huddle Wall</h3><p class="help">Only approve a display in front of you. Anyone using it can see and edit your shared calendar and lists. It cannot manage accounts.</p><label>Scan the QR code with a photo<input type="file" accept="image/*" capture="environment"></label><label>Or enter the 8-digit wall code<input inputmode="numeric" maxlength="9" placeholder="0000 0000" autocomplete="off"></label><button type="button">Approve wall</button><p role="status"></p><div></div>'
+ dialog.querySelector('.account-identity').after(section)
+ const [file,field]=section.querySelectorAll('input')
+ const status=section.querySelector('p[role]'),button=section.querySelector('button')
+ let scanned=''
+ field.oninput=()=>{scanned='';status.textContent=''}
+ file.onchange=async()=>{
+  const image=file.files[0]
+  if(!image)return
+  scanned='';field.value='';status.textContent='Reading QR…'
+  try{
+   if(!window.jsQR)await new Promise((ok,fail)=>{
+    const script=document.createElement('script');script.src='/jsQR.js';script.onload=ok;script.onerror=fail;document.head.append(script)
+   })
+   const bitmap=await createImageBitmap(image)
+   const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height))
+   const canvas=document.createElement('canvas')
+   canvas.width=bitmap.width*scale;canvas.height=bitmap.height*scale
+   const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close()
+   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height)
+   const match=window.jsQR(pixels.data,canvas.width,canvas.height)?.data.match(/^huddle-wall:([a-f0-9]{64}):(\d{8})$/)
+   if(!match)throw Error()
+   scanned=match[1];status.textContent='Check that '+match[2]+' matches the wall, then tap Approve wall.'
+  }catch{status.textContent='Could not read the photo. Try another photo or enter the code.'}
+  finally{file.value=''}
+ }
+ button.onclick=async()=>{
+  const code=scanned||field.value.replace(/\s/g,'')
+  if(!scanned&&!/^\d{8}$/.test(code)){status.textContent='Scan the wall or enter all eight digits.';return}
+  button.disabled=true
+  try{
+   await api('/api/wall/approve','POST',{code})
+   scanned='';field.value='';status.textContent='Approved. Look at the wall. Reopen Security to manage linked displays.'
+  }catch(e){status.textContent=e.message}
+  finally{button.disabled=false}
+ }
+ try{
+  const devices=await api('/api/wall/devices')
+  for(const d of devices){
+   const row=document.createElement('p'),remove=document.createElement('button')
+   row.textContent='Wall · '+d.username+' · expires '+new Date(d.until).toLocaleDateString()+' '
+   remove.type='button';remove.textContent='Unlink'
+   remove.onclick=async()=>{try{await api('/api/wall/revoke','POST',{id:d.id});row.remove()}catch(e){status.textContent=e.message}}
+   row.append(remove);section.querySelector('div').append(row)
+  }
+ }catch{status.textContent='Wall pairing is unavailable.'}
+}
+
 async function openSecurity() {
   try {
     const { enabled } = await api('/session/two-factor');
@@ -550,6 +600,7 @@ async function openSecurity() {
       catch (error) { toast(error.message); }
     });
     $('#security-dialog').append(section);
+    linkWall($('#security-dialog'));
     if (!$('#security-dialog').open) $('#security-dialog').showModal();
   } catch (error) { toast(error.message); }
 }
