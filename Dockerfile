@@ -13,7 +13,7 @@ RUN apt-get update \
     && install -d -m 0700 -o node -g node /var/lib/family-huddle /var/lib/family-huddle-backups
 
 WORKDIR /app
-COPY package.json server.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js backups.js widgets.js ./
+COPY package.json server.js wall-pairing.js calendar.js calendar-import.js household.js prices.js receipt-ocr.js two-factor.js backups.js widgets.js ./
 COPY public/ ./public/
 COPY tools/timetree-migration/ ./tools/timetree-migration/
 RUN chmod -R a=rX /app
