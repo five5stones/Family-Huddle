@@ -466,7 +466,14 @@ function calendarImport(body, commit) {
   return { ready, duplicates, skipped: parsed.skipped, imported };
 }
 
+db.exec(`
+ CREATE TABLE IF NOT EXISTS meal_plan(date TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS meal_history(normalised TEXT PRIMARY KEY, name TEXT NOT NULL, last_used INTEGER NOT NULL);
+`);
 const assets = new Map([
+  ['/meals', ['index.html', 'text/html; charset=utf-8']],
+  ['/meals.js', ['meals.js', 'text/javascript; charset=utf-8']],
+  ['/meals.css', ['meals.css', 'text/css; charset=utf-8']],
   ['/jsQR.js', ['jsQR.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
@@ -577,6 +584,29 @@ async function handle(request, response) {
 
   const user = currentUser(request) || wall.allowed(request,path);
   if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+  if (path === '/api/meals' && method === 'GET') {
+    const days = db.prepare('SELECT date, name, version FROM meal_plan ORDER BY date').all();
+    const history = db.prepare('SELECT name FROM meal_history ORDER BY last_used DESC, name').all().map(row => row.name);
+    return respond(response, { today: today(), days, history }, 200, undefined, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/api/meals' && method === 'PUT') {
+    const { date, name, version } = await jsonBody(request);
+    if (typeof date !== 'string' || !validDate(date) || typeof name !== 'string' || name.length > 140) {
+      throw new RequestError(400, 'Choose a valid date and use up to 140 characters.');
+    }
+    const text = name.trim().replace(/\s+/g, ' ');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const previous = db.prepare('SELECT version FROM meal_plan WHERE date=?').get(date);
+      if ((previous?.version ?? null) !== version) throw new RequestError(409, 'Someone changed this meal. Reopen the day to see the latest plan.');
+      if (text) {
+        db.prepare('INSERT OR REPLACE INTO meal_plan(date,name,version) VALUES(?,?,?)').run(date, text, randomUUID());
+        db.prepare('INSERT OR REPLACE INTO meal_history(normalised,name,last_used) VALUES(?,?,?)').run(text.normalize('NFKC').toLowerCase(), text, Date.now());
+      } else db.prepare('DELETE FROM meal_plan WHERE date=?').run(date);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return respond(response, { saved: true });
+  }
   if (path === '/api/backups' || path.startsWith('/api/backups/')) {
     if (user.role !== 'owner') throw new RequestError(403, 'Only the household owner can manage backups.');
     return backups.handle(url, request, response, jsonBody, respond);
