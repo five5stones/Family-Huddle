@@ -1,3 +1,4 @@
+import { wallPairing } from './wall-pairing.js';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -466,6 +467,7 @@ function calendarImport(body, commit) {
 }
 
 const assets = new Map([
+  ['/jsQR.js', ['jsQR.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/kiosk', ['index.html', 'text/html; charset=utf-8']],
   ['/holidays', ['index.html', 'text/html; charset=utf-8']],
@@ -492,6 +494,7 @@ function limitedCalendar(url, member) {
   return { from, to, includes: item => !member || item.people.includes(member) || item.people.includes('family') };
 }
 
+const wall = wallPairing({currentUser,sessionToken,lookupSession,digest,ownerKey,jsonBody,respond});
 async function handle(request, response) {
   if (backups.restarting) throw new RequestError(503, 'Family Huddle is restarting to restore a backup.');
   const { method } = request;
@@ -504,6 +507,7 @@ async function handle(request, response) {
     const [body, type] = assets.get(path);
     return respond(response, method === 'HEAD' ? '' : body, 200, type);
   }
+  if (path.startsWith('/api/wall/')) return wall.route(request,response,path);
   if (path === '/session') {
     if (method === 'GET') {
       const user = currentUser(request);
@@ -571,7 +575,7 @@ async function handle(request, response) {
     return respond(response, { timezone, members: visibleMembers, entries: result });
   }
 
-  const user = currentUser(request);
+  const user = currentUser(request) || wall.allowed(request,path);
   if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
   if (path === '/api/backups' || path.startsWith('/api/backups/')) {
     if (user.role !== 'owner') throw new RequestError(403, 'Only the household owner can manage backups.');
