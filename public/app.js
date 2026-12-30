@@ -7,7 +7,8 @@ import { expandEntries, repeatOptions } from './recurrence.js';
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
 const planner = location.pathname === '/holidays';
-const listsPage = location.pathname === '/lists';
+const mealsPage = location.pathname === '/meals';
+const listsPage = mealsPage || location.pathname === '/lists';
 const mobileLayout = matchMedia('(max-width: 760px)');
 const mobile = () => mobileLayout.matches && !kiosk;
 const addButton = $('#new');
@@ -32,12 +33,12 @@ if (planner || listsPage) {
   const current = document.querySelector('nav [aria-current]');
   current.classList.remove('active');
   current.removeAttribute('aria-current');
-  const link = document.querySelector('.sidebar nav [href="' + (planner ? '/holidays' : '/lists') + '"]');
+  const link = document.querySelector('.sidebar nav [href="' + (planner ? '/holidays' : mealsPage ? '/meals' : '/lists') + '"]');
   link.classList.add('active');
   link.setAttribute('aria-current', 'page');
-  $('.topbar-title > span:last-child').textContent = planner ? 'Holiday planner' : 'Family lists';
+  $('.topbar-title > span:last-child').textContent = planner ? 'Holiday planner' : mealsPage ? 'Meal plan' : 'Family lists';
   $('.mobile-nav [aria-current]').removeAttribute('aria-current');
-  if (listsPage) $('.mobile-nav [href="/lists"]').setAttribute('aria-current', 'page');
+  if (listsPage && !mealsPage) $('.mobile-nav [href="/lists"]').setAttribute('aria-current', 'page');
   $('.calendar-layout').hidden = true;
 }
 if (listsPage) {
@@ -1020,7 +1021,12 @@ async function start() {
   if (session.signedIn) {
     await refresh();
     openRequestedPage();
-    if (listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
+    if (mealsPage && !$('#lists-view meal-planner')) {
+      $('#lists-view').setAttribute('aria-label','Meal plan');
+      $('#lists-view').removeAttribute('aria-labelledby');
+      $('#lists-view').append(document.createElement('meal-planner'));
+    }
+    if (!mealsPage && listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
   }
 }
 
