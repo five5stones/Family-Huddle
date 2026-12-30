@@ -14,9 +14,9 @@ export function wallPairing({currentUser,sessionToken,lookupSession,digest,owner
   const d=device(req)
   if(!d)return null
   const permitted={
-   GET:/^\/api\/(calendar|household)$/,
+   GET:/^\/api\/(calendar|household|meals)$/,
    POST:/^\/api\/(entries|household\/(birthdays|lists|lists\/[\w-]+\/rows))$/,
-   PUT:/^\/api\/(entries\/[\w-]+|series\/[\w-]+\/[0-9-]+|household\/(birthdays\/[\w-]+|lists\/[\w-]+\/rows\/[\w-]+))$/,
+   PUT:/^\/api\/(meals|entries\/[\w-]+|series\/[\w-]+\/[0-9-]+|household\/(birthdays\/[\w-]+|lists\/[\w-]+\/rows\/[\w-]+))$/,
    PATCH:/^\/api\/household\/lists\/[\w-]+\/rows\/[\w-]+$/
   }
   return permitted[req.method]?.test(path)?{role:'member',username:d.username,memberId:d.member}:null
