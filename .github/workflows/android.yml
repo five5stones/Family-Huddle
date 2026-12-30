@@ -2,8 +2,8 @@ name: Android widgets
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - 'release/v*'
   pull_request:
     paths: ["android/**", ".github/workflows/android.yml", "widgets.js", "server.js", "public/**", "household.js", "prices.js", "test/**"]
   workflow_dispatch:
@@ -35,9 +35,13 @@ jobs:
         with:
           name: family-huddle-android-debug
           path: family-huddle.apk
-      - if: startsWith(github.ref, 'refs/tags/v')
+      - if: startsWith(github.ref, 'refs/heads/release/v')
+        id: release
+        run: echo "tag=${GITHUB_REF_NAME#release/}" >> "$GITHUB_OUTPUT"
+      - if: startsWith(github.ref, 'refs/heads/release/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: Family Huddle ${{ github.ref_name }}
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: Family Huddle ${{ steps.release.outputs.tag }}
           generate_release_notes: true
           files: family-huddle.apk
