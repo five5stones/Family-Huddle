@@ -7,3 +7,7 @@ The phone reads images locally with jsQR 1.4.0 (Apache 2.0, public/jsQR.LICENSE)
 ## Shared meal planning
 
 Use Meal plan in the sidebar or More → Meal plan on mobile. A shared entry belongs to one calendar date. Saved meal names are remembered even after the date is cleared or edited. Matching is case-insensitive, with prefix matches first. SQLite tables meal_plan and meal_history are included in the household backup. The member and paired-wall API exposes GET and PUT /api/meals. Clients send the last seen version or null on creation. Keep public/meals.js and public/meals.css in sync with the wall files.
+
+## Huddle Snap
+
+Open /snap to enter a daily photo, vote or edit any date. Photos are resized and re-encoded as JPEG in the browser. The separate snap.sqlite store in HUDDLE_DATA_DIR is outside the household backup rotation. Photos and captions expire 12 days after upload. Cleanup runs at startup, on access and every minute. Prompts, entries and votes remain for scoring. The paired display acts as the account that paired it.

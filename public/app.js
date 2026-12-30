@@ -7,8 +7,9 @@ import { expandEntries, repeatOptions } from './recurrence.js';
 const $ = selector => document.querySelector(selector);
 const kiosk = location.pathname === '/kiosk';
 const planner = location.pathname === '/holidays';
+const snapPage = location.pathname === '/snap';
 const mealsPage = location.pathname === '/meals';
-const listsPage = mealsPage || location.pathname === '/lists';
+const listsPage = snapPage || mealsPage || location.pathname === '/lists';
 const mobileLayout = matchMedia('(max-width: 760px)');
 const mobile = () => mobileLayout.matches && !kiosk;
 const addButton = $('#new');
@@ -33,12 +34,13 @@ if (planner || listsPage) {
   const current = document.querySelector('nav [aria-current]');
   current.classList.remove('active');
   current.removeAttribute('aria-current');
-  const link = document.querySelector('.sidebar nav [href="' + (planner ? '/holidays' : mealsPage ? '/meals' : '/lists') + '"]');
+  const link = document.querySelector('.sidebar nav [href="' + (planner ? '/holidays' : snapPage ? '/snap' : mealsPage ? '/meals' : '/lists') + '"]');
   link.classList.add('active');
   link.setAttribute('aria-current', 'page');
-  $('.topbar-title > span:last-child').textContent = planner ? 'Holiday planner' : mealsPage ? 'Meal plan' : 'Family lists';
+  $('.topbar-title > span:last-child').textContent = planner ? 'Holiday planner' : snapPage ? 'Huddle Snap' : mealsPage ? 'Meal plan' : 'Family lists';
   $('.mobile-nav [aria-current]').removeAttribute('aria-current');
-  if (listsPage && !mealsPage) $('.mobile-nav [href="/lists"]').setAttribute('aria-current', 'page');
+  if (snapPage) $('.mobile-menu-links [href="/snap"]').setAttribute('aria-current','page');
+  if (listsPage && !mealsPage && !snapPage) $('.mobile-nav [href="/lists"]').setAttribute('aria-current', 'page');
   $('.calendar-layout').hidden = true;
 }
 if (listsPage) {
@@ -1026,7 +1028,12 @@ async function start() {
       $('#lists-view').removeAttribute('aria-labelledby');
       $('#lists-view').append(document.createElement('meal-planner'));
     }
-    if (!mealsPage && listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
+    if (snapPage && !$('#lists-view huddle-snap')) {
+      $('#lists-view').setAttribute('aria-label','Huddle Snap');
+      $('#lists-view').removeAttribute('aria-labelledby');
+      $('#lists-view').append(document.createElement('huddle-snap'));
+    }
+    if (!snapPage && !mealsPage && listsPage && !listTools) listTools = await setupLists({ api, html, closeButton, dialogAction, toast, today: calendar.today });
   }
 }
 

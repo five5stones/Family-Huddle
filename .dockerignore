@@ -19,3 +19,6 @@
 !tools/timetree-migration/server.mjs
 !tools/timetree-migration/style.css
 !tools/timetree-migration/export_bridge.py
+
+!wall-pairing.js
+!snap.js

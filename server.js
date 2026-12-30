@@ -1,3 +1,4 @@
+import { makeSnap } from './snap.js';
 import { wallPairing } from './wall-pairing.js';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -471,6 +472,8 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS meal_history(normalised TEXT PRIMARY KEY, name TEXT NOT NULL, last_used INTEGER NOT NULL);
 `);
 const assets = new Map([
+  ['/snap', ['index.html', 'text/html; charset=utf-8']],
+  ...['snap.js','snap-days.js','snap.css'].map(f=>['/'+f,[f,f.endsWith('.js')?'text/javascript':'text/css']]),
   ['/meals', ['index.html', 'text/html; charset=utf-8']],
   ['/meals.js', ['meals.js', 'text/javascript; charset=utf-8']],
   ['/meals.css', ['meals.css', 'text/css; charset=utf-8']],
@@ -501,6 +504,7 @@ function limitedCalendar(url, member) {
   return { from, to, includes: item => !member || item.people.includes(member) || item.people.includes('family') };
 }
 
+const snap=makeSnap({directory,today,validDate,jsonBody,respond,RequestError});
 const wall = wallPairing({currentUser,sessionToken,lookupSession,digest,ownerKey,jsonBody,respond});
 async function handle(request, response) {
   if (backups.restarting) throw new RequestError(503, 'Family Huddle is restarting to restore a backup.');
@@ -584,6 +588,7 @@ async function handle(request, response) {
 
   const user = currentUser(request) || wall.allowed(request,path);
   if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+  if (path === '/api/snap') return snap(request,response,user,url);
   if (path === '/api/meals' && method === 'GET') {
     const days = db.prepare('SELECT date, name, version FROM meal_plan ORDER BY date').all();
     const history = db.prepare('SELECT name FROM meal_history ORDER BY last_used DESC, name').all().map(row => row.name);
@@ -747,7 +752,7 @@ const server = createServer((request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   handle(request, response).catch(error => {
     if (!error.status) console.error(error);
     if (!response.headersSent) respond(response, { error: error.status ? error.message : 'Something went wrong.' }, error.status || 500);
