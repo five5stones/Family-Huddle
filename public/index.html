@@ -6,9 +6,16 @@
   <meta name="theme-color" content="#f8f7f3">
   <title>Family Huddle</title>
   <link rel="stylesheet" href="/style.css">
-  <script defer src="/snap-days.js"></script><script defer src="/snap.js"></script><script defer src="/meals.js"></script>
+  <script defer src="/holidays.js"></script><script defer src="/snap-days.js"></script><script defer src="/snap.js"></script><script defer src="/meals.js"></script>
   <script type="module" src="/app.js"></script>
-</head>
+<style>
+#holiday-next{display:block;max-width:35vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:inherit}
+#holiday-next[hidden]{display:none}
+#drag-view summary{cursor:pointer;padding:14px 0}
+.calendar .holiday-strip{min-height:0;height:19px;padding-block:1px;font-size:12px}
+.calendar .holiday-strip .avatar{display:none}
+@media(max-width:760px){#holiday-next{max-width:43vw;font-size:11px}}
+</style></head>
 <body>
   <div id="login" hidden>
     <form id="login-form" class="login-card">
@@ -55,7 +62,7 @@
         <div class="month-toolbar">
           <div>
             <p class="mobile-calendar-name">Family Huddle</p>
-            <p id="month-caption" class="month-caption"></p>
+            <a href="/holidays" id="holiday-next" hidden></a><p id="month-caption" class="month-caption"></p>
             <h1 id="month-title"></h1>
           </div>
           <div class="month-actions">
@@ -65,8 +72,8 @@
         </div>
         <section id="lists-view" aria-labelledby="lists-title" hidden></section>
         <section id="planner" aria-labelledby="month-title" hidden>
-          <p class="planner-instructions">Select a date to add a holiday. Drag a strip by its handle to move it.</p>
-          <div id="year-grid" class="year-grid"></div>
+          <holiday-board id="holiday-board"></holiday-board><details id="drag-view"><summary>Classic year view · drag to move holidays</summary><p class="planner-instructions">Select a date to add a holiday. Drag a strip by its handle to move it.</p>
+          <div id="year-grid" class="year-grid"></div></details>
         </section>
         <div class="calendar-layout">
           <section class="calendar-region" aria-labelledby="month-title">

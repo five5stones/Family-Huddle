@@ -11,3 +11,7 @@ Use Meal plan in the sidebar or More → Meal plan on mobile. A shared entry bel
 ## Huddle Snap
 
 Open /snap to enter a daily photo, vote or edit any date. Photos are resized and re-encoded as JPEG in the browser. The separate snap.sqlite store in HUDDLE_DATA_DIR is outside the household backup rotation. Photos and captions expire 12 days after upload. Cleanup runs at startup, on access and every minute. Prompts, entries and votes remain for scoring. The paired display acts as the account that paired it.
+
+## Shared holiday planner
+
+The app and paired wall share /api/holidays. Each calendar year has independent roles, working weekdays, optional allowances and extra non-working dates. Annual leave uses one day per unique working date, excluding configured days off and day-off reminders. Bank holidays need entering as extra days off. Partial days are not inferred from timed events. Family holidays indicate time together without deducting annual leave. Record annual leave separately if needed. Existing school imports are recognised by their source notes. Other multi-day entries stay on the regular calendar.

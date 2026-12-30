@@ -55,6 +55,9 @@ if (planner) {
   $('#next').setAttribute('aria-label', 'Next year');
   $('#today').textContent = 'This year';
   $('#planner').hidden = false;
+  $('#holiday-board').addEventListener('plansaved',()=>refresh());
+  $('#holiday-board').addEventListener('planyear',e=>{month=e.detail+'-01-01';selected=month;render()});
+  $('#holiday-board').addEventListener('planfilter',e=>{filter=e.detail;render()});
   $('.calendar-layout').hidden = true;
 }
 
@@ -256,8 +259,14 @@ function render() {
   $('#month-title').textContent = planner ? month.slice(0, 4) : formatDate(month, { month: 'long', year: 'numeric' });
   $('#month-caption').textContent = planner ? 'Year view' : kiosk ? 'Family wall calendar' : 'Month view';
   const items = filteredEntries();
-  if (planner) renderPlanner(items.filter(item => item.kind === 'holiday'));
+  if (planner) {
+    $('#holiday-board').sync?.(Number(month.slice(0,4)),filter);
+    renderPlanner(items.filter(item => item.kind === 'holiday' && item.category!=='other'));
+  }
   else {
+    const next=$('#holiday-next');
+    next.textContent=window.holidayCountdown?.(calendar.entries,calendar.today)||'';
+    next.hidden=!next.textContent;
     renderCalendar(items);
     if (!kiosk) renderAgenda(items);
   }
@@ -271,6 +280,7 @@ async function refresh() {
     month = monthOf(selected);
   }
   render();
+  if(planner)$('#holiday-board').reload?.();
 }
 
 function changeMonth(direction) {
@@ -308,6 +318,7 @@ function openEntry(item, initialKind) {
     Object.entries(kinds).map(([kind, label]) => '<label><input type="radio" name="kind" value="' + kind + '"' + (kind === value.kind ? ' checked' : '') + '><span>' + label + '</span></label>').join('') +
     '</fieldset><label>Title<input name="title" required maxlength="100" value="' + html(value.title) + '"></label>' +
     '<div class="form-row"><label>Date<input name="date" type="date" required value="' + value.date + '"></label><label data-kind="holiday">Last day<input name="endDate" type="date" value="' + value.endDate + '"></label></div>' +
+    '<label data-kind="holiday">Category<select name="category">'+Object.entries(window.holidayLabels).map(([id,name])=>'<option value="'+id+'"'+((value.category||'family')===id?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'+
     '<div class="duration-options" data-kind="holiday"><button type="button" class="secondary" data-duration="7">1 week</button><button type="button" class="secondary" data-duration="14">2 weeks</button></div>' +
     '<label class="done-control" data-all-day><input name="allDay" type="checkbox"' + (value.allDay ? ' checked' : '') + '> All day</label>' +
     '<div class="form-row" data-event-time><label>Starts<input name="time" type="time" value="' + (value.time || '09:00') + '"></label><label>Ends<input name="endTime" type="time" value="' + (value.endTime || '10:00') + '"></label></div>' +

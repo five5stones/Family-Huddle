@@ -70,7 +70,7 @@ const putEntry = db.prepare('INSERT INTO entries VALUES (?, ?) ON CONFLICT(id) D
 const selectEntry = db.prepare('SELECT payload FROM entries WHERE id = ?');
 const putMember = db.prepare('INSERT INTO members VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color');
 const members = () => selectMembers.all();
-const entries = () => selectEntries.all().map(row => JSON.parse(row.payload))
+const entries = () => selectEntries.all().map(row => classifyHoliday(JSON.parse(row.payload)))
   .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title));
 const previousColors = ['#6152a4', '#2b8279', '#b66738', '#a25477', '#577ab3', '#6b7e36', '#9b504d', '#52616d'];
 const colorUpgrades = new Map(previousColors.map((color, index) => [color, defaultColours[index]]));
@@ -156,6 +156,58 @@ class RequestError extends Error {
   }
 }
 
+const holidayTypes=['family','leave','school','closure','other']
+function classifyHoliday(e){
+ if(e.kind!=='holiday'||holidayTypes.includes(e.category))return e
+ const school=/^(Bertie|Isaac) · /.test(e.title)&&/Binstead Primary|Ryde School/.test(e.notes||'')
+ const category=school?(/development|inset/i.test(e.title)?'closure':'school')
+   :/\bannual leave\b/i.test(e.title)?'leave'
+   :/\b(holiday|vacation)\b/i.test(e.title)?'family':'other'
+ return {...e,category}
+}
+async function holidayPlanner(request,response,url){
+ const body=request.method==='PUT'?await jsonBody(request):null
+ if(!body&&request.method!=='GET')throw new RequestError(405,'Unsupported method.')
+ const year=String(body?.year||url.searchParams.get('year')||today().slice(0,4))
+ if(!/^20\d\d$/.test(year))throw new RequestError(400,'Choose a year from 2000 to 2099.')
+ const key='holiday-plan-'+year
+ const config=JSON.parse(setting.get(key)?.value||'{"version":"","people":{}}')
+ const family=members()
+ const send=data=>respond(response,data,200,undefined,{'Cache-Control':'no-store'})
+ if(body){
+  if(body.action==='settings'){
+   if(body.version!==config.version)throw new RequestError(409,'Settings changed. Refresh the planner.')
+   const people={}
+   for(const m of family.filter(p=>p.id!=='family')){
+    const p=body.people?.[m.id]
+    if(!p||!['parent','pupil','skip'].includes(p.role)||!Array.isArray(p.work)||!p.work.every(i=>Number.isInteger(i)&&i>=0&&i<=6)||
+       !(p.allowance===null||(Number.isFinite(p.allowance)&&p.allowance>=0&&p.allowance<=366))||
+       !Array.isArray(p.exempt)||!p.exempt.every(d=>typeof d==='string'&&validDate(d)&&d.startsWith(year+'-')))throw new RequestError(400,'Check working days, allowances and excluded dates.')
+    people[m.id]={role:p.role,work:[...new Set(p.work)],allowance:p.allowance,exempt:[...new Set(p.exempt)]}
+   }
+   db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(key,JSON.stringify({version:randomUUID(),people}))
+   return send({ok:true})
+  }
+  if(body.action!=='save'||!holidayTypes.includes(body.category))throw new RequestError(400,'Choose a category.')
+  const id=body.id||randomUUID()
+  const prev=body.id&&JSON.parse(selectEntry.get(id)?.payload||'null')
+  if(body.id&&(!prev||prev.kind!=='holiday'||prev.updatedAt!==body.updatedAt))throw new RequestError(409,'This entry changed. Refresh the planner.')
+  const value=validateEntry({...body,kind:'holiday',notes:prev?.notes||''},id)
+  putEntry.run(id,JSON.stringify(value))
+  return send({ok:true})
+ }
+ const start=year+'-01-01',end=year+'-12-31'
+ const all=entries()
+ const events=expandEntries(all.filter(e=>e.kind!=='holiday'),start,end)
+ const off=[],busy=[]
+ for(const e of events){
+  if(e.kind==='reminder'&&/\bday off\b/i.test(e.title))off.push([e.date,e.people])
+  if(e.kind==='event')busy.push([e.date,e.people])
+ }
+ const holidays=all.filter(e=>e.kind==='holiday'&&e.date<=end&&e.endDate>=start).map(({notes,...e})=>e)
+ return send({today:today(),members:family,holidays,off,busy,config})
+}
+
 function validateEntry(body, id) {
   const { kind, date, people } = body;
   const title = typeof body.title === 'string' ? body.title.trim() : '';
@@ -182,7 +234,7 @@ function validateEntry(body, id) {
   }
   const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
   if (notes.length > 1000) throw new RequestError(400, 'Keep notes to 1,000 characters.');
-  return { id, kind, title, date, endDate, time, endTime, allDay: kind === 'event' && !timed, people: people.includes('family') ? ['family'] : [...new Set(people)], notes, completed: kind === 'reminder' && body.completed === true, updatedAt: now() };
+  return { id, kind, title, date, endDate, time, endTime, ...(kind==='holiday'&&holidayTypes.includes(body.category)?{category:body.category}:{}), allDay: kind === 'event' && !timed, people: people.includes('family') ? ['family'] : [...new Set(people)], notes, completed: kind === 'reminder' && body.completed === true, updatedAt: now() };
 }
 
 function validateRepeat(input, event) {
@@ -473,7 +525,7 @@ db.exec(`
 `);
 const assets = new Map([
   ['/snap', ['index.html', 'text/html; charset=utf-8']],
-  ...['snap.js','snap-days.js','snap.css'].map(f=>['/'+f,[f,f.endsWith('.js')?'text/javascript':'text/css']]),
+  ...['holidays.js','holidays.css','snap.js','snap-days.js','snap.css'].map(f=>['/'+f,[f,f.endsWith('.js')?'text/javascript':'text/css']]),
   ['/meals', ['index.html', 'text/html; charset=utf-8']],
   ['/meals.js', ['meals.js', 'text/javascript; charset=utf-8']],
   ['/meals.css', ['meals.css', 'text/css; charset=utf-8']],
@@ -588,6 +640,7 @@ async function handle(request, response) {
 
   const user = currentUser(request) || wall.allowed(request,path);
   if (!user) throw new RequestError(401, 'Sign in to Family Huddle.');
+  if (path === '/api/holidays') return holidayPlanner(request,response,url);
   if (path === '/api/snap') return snap(request,response,user,url);
   if (path === '/api/meals' && method === 'GET') {
     const days = db.prepare('SELECT date, name, version FROM meal_plan ORDER BY date').all();
