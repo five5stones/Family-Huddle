@@ -13,8 +13,8 @@ android {
         applicationId = "net.five5stones.familyhuddle"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
     }
 
     compileOptions {
@@ -45,6 +45,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation("androidx.work:work-testing:2.10.1")
 }
