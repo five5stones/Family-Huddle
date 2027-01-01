@@ -195,7 +195,7 @@ class RenderWorker(app: Context, params: WorkerParameters) : CoroutineWorker(app
     }
 }
 
-private fun connectWidgetSession(state: State): Connection? {
+internal fun connectWidgetSession(state: State): Connection? {
     val session = state.widgetSession()?.takeIf(state::canConnect) ?: return null
     val verifier = randomVerifier()
     HuddleApi.request(session.server, "/pair/approve", method = "POST",
