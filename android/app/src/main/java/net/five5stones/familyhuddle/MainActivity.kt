@@ -50,6 +50,15 @@ internal fun Activity.inset(view: View) {
     }
 }
 
+class AndroidBridge(private val activity: MainActivity) {
+    @JavascriptInterface
+    fun openNotificationSettings() {
+        activity.runOnUiThread {
+            activity.startActivity(Intent(activity, MainActivity::class.java).putExtra("screen", "settings"))
+        }
+    }
+}
+
 internal object Navigation {
     val id = Regex("[a-f0-9-]{36}")
     private val eventId = Regex("[a-f0-9-]{36}(--[0-9]{4}-[0-9]{2}-[0-9]{2}|-[0-9]{4})?")
@@ -144,14 +153,8 @@ class MainActivity : ComponentActivity() {
             builtInZoomControls = false
             displayZoomControls = false
         }
-        web.addJavascriptInterface(object {
-            @JavascriptInterface
-            fun openNotificationSettings() {
-                runOnUiThread {
-                    startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("screen", "settings"))
-                }
-            }
-        }, "FamilyHuddleAndroid")
+        web.settings.userAgentString = web.settings.userAgentString + " FamilyHuddleAndroid/0.1.11"
+        web.addJavascriptInterface(AndroidBridge(this), "FamilyHuddleAndroid")
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
