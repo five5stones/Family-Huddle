@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -143,6 +144,14 @@ class MainActivity : ComponentActivity() {
             builtInZoomControls = false
             displayZoomControls = false
         }
+        web.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun openNotificationSettings() {
+                runOnUiThread {
+                    startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("screen", "settings"))
+                }
+            }
+        }, "FamilyHuddleAndroid")
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
