@@ -55,6 +55,18 @@ internal class State(context: Context) {
     var interval: Int
         get() = prefs.getInt("interval", 30)
         set(value) { prefs.edit().putInt("interval", value).apply() }
+    var notificationsEnabled: Boolean
+        get() = prefs.getBoolean("notifications_enabled", false)
+        set(value) { prefs.edit().putBoolean("notifications_enabled", value).apply() }
+    var notificationAdvance: Int
+        get() = prefs.getInt("notification_advance", 15)
+        set(value) { prefs.edit().putInt("notification_advance", value).apply() }
+    fun notificationSent(key: String): Boolean = prefs.getStringSet("notification_sent", emptySet()).orEmpty().contains(key)
+    fun markNotificationSent(key: String) {
+        val current=prefs.getStringSet("notification_sent", emptySet()).orEmpty().toMutableSet()
+        current.add(key)
+        prefs.edit().putStringSet("notification_sent", current.takeLast(100).toSet()).apply()
+    }
     fun widgetSession(): WidgetSession? {
         val configured = server
         if (configured.isEmpty()) return null
