@@ -65,7 +65,7 @@ internal class State(context: Context) {
     fun markNotificationSent(key: String) {
         val current=prefs.getStringSet("notification_sent", emptySet()).orEmpty().toMutableSet()
         current.add(key)
-        prefs.edit().putStringSet("notification_sent", current.takeLast(100).toSet()).apply()
+        prefs.edit().putStringSet("notification_sent", current.toList().takeLast(100).toSet()).apply()
     }
     fun widgetSession(): WidgetSession? {
         val configured = server
