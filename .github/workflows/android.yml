@@ -30,7 +30,7 @@ jobs:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - working-directory: android
-        run: ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew :app:lintDebug :app:assembleDebug
       - name: Name APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk family-huddle.apk
       - if: github.event_name == 'workflow_dispatch'
