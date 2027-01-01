@@ -1,5 +1,6 @@
 package net.five5stones.familyhuddle
 
+import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
@@ -16,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -106,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         WidgetWork.refreshFromLifecycle(this)
+        NotificationWork.schedule(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -133,6 +136,12 @@ class MainActivity : ComponentActivity() {
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            // Honour the site's responsive viewport on phones with different
+            // densities and screen widths instead of choosing a desktop layout.
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = false
+            displayZoomControls = false
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = object : WebViewClient() {
@@ -218,6 +227,7 @@ class MainActivity : ComponentActivity() {
         val old = state.connection()
         state.endWebSession()
         WidgetWork.cancel(this)
+        NotificationWork.cancel(this)
         WidgetWork.render(this)
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         web.stopLoading()
@@ -275,6 +285,27 @@ class MainActivity : ComponentActivity() {
             state.interval = intervals[picker.selectedItemPosition]
             WidgetWork.schedule(this)
             message.text = "Refresh setting saved"
+        }
+        body.text("Notifications")
+        val notifications = CheckBox(this).apply {
+            text = "Notify me about events and reminders"
+            isChecked = state.notificationsEnabled
+        }
+        body.addView(notifications)
+        val notificationAdvance = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                NotificationWork.advances().map { if (it == 1440) "1 day before" else "$it minutes before" })
+            setSelection(NotificationWork.advances().indexOf(state.notificationAdvance).coerceAtLeast(0))
+        }
+        body.addView(notificationAdvance)
+        body.button("Save notification setting") {
+            state.notificationsEnabled = notifications.isChecked
+            state.notificationAdvance = NotificationWork.advances()[notificationAdvance.selectedItemPosition]
+            if (notifications.isChecked && android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
+            }
+            if (notifications.isChecked) NotificationWork.schedule(this) else NotificationWork.cancel(this)
+            message.text = if (notifications.isChecked) "Notifications saved" else "Notifications disabled"
         }
         body.text("Long-press the home screen, choose Widgets, then Family Huddle. Each widget has its own filters and privacy settings.")
         val manager = getSystemService(AppWidgetManager::class.java)
