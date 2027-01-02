@@ -12,7 +12,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -30,12 +32,19 @@ internal object NotificationWork {
     fun schedule(context: Context) {
         val state = State(context)
         if (!state.notificationsEnabled) { WorkManager.getInstance(context).cancelUniqueWork(name); return }
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.UPDATE,
+        val work = WorkManager.getInstance(context)
+        work.enqueueUniqueWork(name + "-now", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<NotificationWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        work.enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<NotificationWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
     }
 
-    fun cancel(context: Context) { WorkManager.getInstance(context).cancelUniqueWork(name) }
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(name)
+        WorkManager.getInstance(context).cancelUniqueWork(name + "-now")
+    }
     fun channel(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(channel, "Family Huddle reminders", NotificationManager.IMPORTANCE_DEFAULT))
