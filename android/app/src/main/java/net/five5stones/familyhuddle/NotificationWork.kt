@@ -45,6 +45,10 @@ internal object NotificationWork {
         WorkManager.getInstance(context).cancelUniqueWork(name)
         WorkManager.getInstance(context).cancelUniqueWork(name + "-now")
     }
+    fun ensureConnection(context: Context): Boolean {
+        val state = State(context)
+        return state.connection() != null || runCatching { connectWidgetSession(state) }.getOrNull() != null
+    }
     fun channel(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(channel, "Family Huddle reminders", NotificationManager.IMPORTANCE_DEFAULT))
