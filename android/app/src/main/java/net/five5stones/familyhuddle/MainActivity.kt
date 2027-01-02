@@ -316,8 +316,20 @@ class MainActivity : ComponentActivity() {
             if (notifications.isChecked && android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 42)
             }
-            if (notifications.isChecked) NotificationWork.schedule(this) else NotificationWork.cancel(this)
-            message.text = if (notifications.isChecked) "Notifications saved" else "Notifications disabled"
+            if (notifications.isChecked) {
+                NotificationWork.schedule(this)
+                message.text = "Connecting notifications…"
+                executor.execute {
+                    val connected = NotificationWork.ensureConnection(this)
+                    runOnUiThread {
+                        message.text = if (connected) "Notifications saved and connected" else
+                            "Notifications enabled, but sign in to Family Huddle first so background alerts can connect"
+                    }
+                }
+            } else {
+                NotificationWork.cancel(this)
+                message.text = "Notifications disabled"
+            }
         }
         body.text("Long-press the home screen, choose Widgets, then Family Huddle. Each widget has its own filters and privacy settings.")
         val manager = getSystemService(AppWidgetManager::class.java)
