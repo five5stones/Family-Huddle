@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <application android:label="Family Huddle" android:icon="@drawable/huddle_icon"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false" android:dataExtractionRules="@xml/no_data_transfer" android:usesCleartextTraffic="false">
@@ -30,6 +31,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/prices_widget"/>
         </receiver>
+        <receiver android:name=".NotificationAlarmReceiver" android:exported="false"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_files"/>
